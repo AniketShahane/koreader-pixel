@@ -1,0 +1,373 @@
+--[[--
+What the dashboard shows: weather, and (once connected) messages and calendar.
+
+Battery rules:
+* Nothing here ever wakes the Kindle or turns Wi-Fi on. A fetch happens only
+  after you press power, and only if Wi-Fi comes up by itself.
+* The forecast is fetched at most once an hour. It covers three days, so the
+  dashboard still knows the weather right now when it's offline.
+* Fetching runs in a background process, so the screen never waits for it.
+
+Weather comes from Open-Meteo (free, no key; it gets the town's coordinates).
+
+The feed is optional: a private web address that returns this JSON
+    { "at": 1700000000, "waiting": 14,
+      "needs":  [ { "id": "x", "who": "Maya", "app": "Messages", "text": "...", "at": 1700000000 } ],
+      "events": [ { "title": "Dentist", "start": 1700000000, "end": 1700003600, "all_day": false } ] }
+Its address goes in koreader/dashboard_feed.txt.
+]]
+
+local DataStorage = require("datastorage")
+local LuaSettings = require("luasettings")
+local logger = require("logger")
+local util = require("util")
+
+local Brief = {
+    WEATHER_GAP = 60 * 60,  -- seconds between forecasts
+    FEED_GAP = 30,          -- presses closer together than this reuse the feed
+    MAX_NEEDS = 5,          -- a short list, on purpose
+    ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
+}
+
+local store
+local function cache()
+    if not store then store = LuaSettings:open(DataStorage:getSettingsDir() .. "/pixel_brief.lua") end
+    return store
+end
+Brief.cache = cache
+
+local function num(v) return type(v) == "number" and v or nil end
+local function str(v) return type(v) == "string" and v or "" end
+local function list(v) return type(v) == "table" and v or {} end
+
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
+
+function Brief.enabled() return G_reader_settings:nilOrTrue("pixel_dashboard") end
+
+--- { name=, lat=, lon=, country= } or nil
+function Brief.getPlace() return G_reader_settings:readSetting("pixel_dash_place") end
+
+function Brief.setPlace(place)
+    G_reader_settings:saveSetting("pixel_dash_place", place)
+    cache():delSetting("weather")
+    cache():flush()
+end
+
+local FAHRENHEIT = { US = true, BS = true, BZ = true, KY = true, PW = true, LR = true, FM = true, MH = true }
+function Brief.fahrenheit()
+    local s = G_reader_settings:readSetting("pixel_dash_fahrenheit")
+    if s ~= nil then return s end
+    local p = Brief.getPlace()
+    return p ~= nil and FAHRENHEIT[p.country] or false
+end
+
+function Brief.feedFile() return DataStorage:getDataDir() .. "/dashboard_feed.txt" end
+
+function Brief.feedUrl()
+    local f = io.open(Brief.feedFile(), "r")
+    if not f then return nil end
+    local l = util.trim(f:read("*l") or "")
+    f:close()
+    return l:match("^https://%S+$")
+end
+
+---------------------------------------------------------------------------
+-- Weather
+---------------------------------------------------------------------------
+
+function Brief.weatherUrl(place)
+    return string.format("https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
+        .. "&hourly=temperature_2m,weather_code,is_day&daily=sunrise,sunset"
+        .. "&forecast_days=3&timeformat=unixtime&timezone=auto", place.lat, place.lon)
+end
+
+--- The forecast reply -> { at=, hours={ {t=,c=,code=,day=} }, days={ {rise=,set=} } } or nil
+function Brief.parseWeather(json, now)
+    local ok, d = pcall(require("rapidjson").decode, json)
+    if not ok or type(d) ~= "table" or type(d.hourly) ~= "table" then return nil end
+    local h, hours = d.hourly, {}
+    local temps, codes, isday = list(h.temperature_2m), list(h.weather_code), list(h.is_day)
+    for i, t in ipairs(list(h.time)) do
+        if num(t) and num(temps[i]) and num(codes[i]) then
+            table.insert(hours, { t = t, c = temps[i], code = codes[i], day = isday[i] == 1 })
+        end
+    end
+    if #hours == 0 then return nil end
+    local days, dd = {}, list(d.daily)
+    for i, rise in ipairs(list(dd.sunrise)) do
+        local set = list(dd.sunset)[i]
+        if num(rise) and num(set) and set > rise then table.insert(days, { rise = rise, set = set }) end
+    end
+    return { at = now, hours = hours, days = days }
+end
+
+local KINDS = {
+    [0] = "clear", [1] = "clear", [2] = "partly", [3] = "cloudy", [45] = "fog", [48] = "fog",
+    [71] = "snow", [73] = "snow", [75] = "snow", [77] = "snow", [85] = "snow", [86] = "snow",
+}
+function Brief.kind(code)
+    if KINDS[code] then return KINDS[code] end
+    if code >= 95 then return "storm" end
+    if code >= 51 then return "rain" end
+    return "cloudy"
+end
+
+--- Moon phase 0..1 (0 = new, 0.5 = full), from a known new moon.
+local MONTH = 29.530588 * 86400
+function Brief.moon(now)
+    return ((now - 947182440) % MONTH) / MONTH -- 2000-01-06 18:14 UTC
+end
+
+-- When full moon number k happens. The month's length varies by up to half a day
+-- either way, so this adds the main corrections (Meeus, Astronomical Algorithms, ch. 49).
+local function fullMoon(k)
+    k = k + 0.5
+    local function s(deg) return math.sin(math.rad(deg % 360)) end
+    local sun, moon, lat = 2.5534 + 29.1053567 * k, 201.5643 + 385.81693528 * k, 160.7108 + 390.67050284 * k
+    local jd = 2451550.09766 + 29.530588861 * k
+        - 0.40614 * s(moon) + 0.17302 * s(sun) + 0.01614 * s(2 * moon) + 0.01043 * s(2 * lat)
+        + 0.00734 * s(moon - sun) - 0.00515 * s(moon + sun) + 0.00209 * s(2 * sun)
+    return (jd - 2440587.5) * 86400
+end
+
+--- Seconds until the next full moon.
+function Brief.untilFullMoon(now)
+    local k = math.floor((now - 947182440) / MONTH) - 1
+    while fullMoon(k) < now do k = k + 1 end
+    return fullMoon(k) - now
+end
+
+--- The next `n` hours from the saved forecast, starting with the current one.
+function Brief.hours(now, n)
+    local w = cache():readSetting("weather")
+    local out = {}
+    for _, h in ipairs(w and w.hours or {}) do
+        if h.t > now - 3600 and #out < n then table.insert(out, h) end
+    end
+    if out[1] and out[1].t > now then return {} end -- nothing for right now
+    return out
+end
+
+local WET = { rain = true, storm = true, snow = true }
+
+--- Right now: { kind=, night=, c=, day=0..1, change={kind=, t=, stops=bool} } or nil
+function Brief.weatherNow(now)
+    local hours = Brief.hours(now, 13)
+    if #hours == 0 then return nil end
+    local cur = hours[1]
+    local kind = Brief.kind(cur.code)
+    local r = { kind = kind, c = cur.c, night = not cur.day }
+    for _, d in ipairs(cache():readSetting("weather").days or {}) do
+        if now >= d.rise and now <= d.set then
+            r.night = false
+            r.day = (now - d.rise) / (d.set - d.rise)
+            break
+        elseif math.abs(now - (d.rise + d.set) / 2) < 43200 then
+            r.night = true
+        end
+    end
+    for i = 2, #hours do
+        local k = Brief.kind(hours[i].code)
+        if WET[kind] and not WET[k] then
+            r.change = { kind = kind, t = hours[i].t, stops = true }
+            break
+        elseif not WET[kind] and WET[k] then
+            r.change = { kind = k, t = hours[i].t }
+            break
+        end
+    end
+    return r
+end
+
+--- Today's (or, after sunset, tomorrow's) sunrise and sunset.
+function Brief.sun(now)
+    local w = cache():readSetting("weather")
+    for _, d in ipairs(w and w.days or {}) do
+        if d.set > now then return d end
+    end
+end
+
+function Brief.geocodeUrl(name)
+    local q = name:gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", c:byte()) end)
+    return "https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&format=json&name=" .. q
+end
+
+function Brief.parsePlaces(json)
+    local ok, d = pcall(require("rapidjson").decode, json)
+    local out = {}
+    for _, r in ipairs(ok and type(d) == "table" and list(d.results) or {}) do
+        if num(r.latitude) and num(r.longitude) then
+            local label = { str(r.name) }
+            if str(r.admin1) ~= "" and r.admin1 ~= r.name then table.insert(label, r.admin1) end
+            if str(r.country) ~= "" then table.insert(label, r.country) end
+            table.insert(out, { name = str(r.name), label = table.concat(label, ", "),
+                lat = r.latitude, lon = r.longitude, country = str(r.country_code) })
+        end
+    end
+    return out
+end
+
+---------------------------------------------------------------------------
+-- Messages and calendar
+---------------------------------------------------------------------------
+
+--- The feed reply -> a clean table, or nil if it isn't one of ours.
+function Brief.parseFeed(json, now)
+    local ok, d = pcall(require("rapidjson").decode, json)
+    if not ok or type(d) ~= "table" or type(d.needs) ~= "table" then return nil end
+    local feed = { at = num(d.at) or now, waiting = math.max(0, num(d.waiting) or 0), needs = {}, events = {} }
+    for _, m in ipairs(d.needs) do
+        if type(m) == "table" and str(m.id) ~= "" and str(m.who) ~= "" then
+            table.insert(feed.needs, { id = m.id, who = m.who, app = str(m.app), text = str(m.text), at = num(m.at) or feed.at })
+        end
+    end
+    for _, e in ipairs(list(d.events)) do
+        if type(e) == "table" and str(e.title) ~= "" and num(e.start) then
+            table.insert(feed.events, { title = e.title, start = e.start, stop = num(e["end"]) or e.start, all_day = e.all_day == true })
+        end
+    end
+    table.sort(feed.events, function(a, b) return a.start < b.start end)
+    return feed
+end
+
+function Brief.hasFeed() return Brief.feedUrl() ~= nil and cache():readSetting("feed") ~= nil end
+
+--- What needs you: { list = up to MAX_NEEDS messages, total = all of them, waiting = n, at = }
+function Brief.needs(now)
+    local feed = cache():readSetting("feed")
+    local hidden = cache():readSetting("hidden") or {}
+    local out = {}
+    for _, m in ipairs(feed and feed.needs or {}) do
+        local until_t = hidden[m.id]
+        if not until_t or until_t <= now then table.insert(out, m) end
+    end
+    local total = #out
+    while #out > Brief.MAX_NEEDS do table.remove(out) end
+    return { list = out, total = total, waiting = feed and feed.waiting or 0, at = feed and feed.at or 0 }
+end
+
+--- Events that haven't finished, soonest first.
+function Brief.events(now, n)
+    local feed, out = cache():readSetting("feed"), {}
+    for _, e in ipairs(feed and feed.events or {}) do
+        if (e.stop > now or e.start > now) and #out < n then table.insert(out, e) end
+    end
+    return out
+end
+
+--- Hide a message: for good (done), or until a time (remind me).
+function Brief.hide(id, until_t)
+    local now, hidden = os.time(), cache():readSetting("hidden") or {}
+    for k, t in pairs(hidden) do -- forget old ones
+        if t < now - 86400 then hidden[k] = nil end
+    end
+    hidden[id] = until_t or now + 30 * 86400
+    cache():saveSetting("hidden", hidden)
+    cache():flush()
+end
+
+--- "Remind me" is the next full hour that's at least 45 minutes away.
+function Brief.remindTime(now)
+    local t = now + 45 * 60
+    local d = os.date("*t", t)
+    return t - d.min * 60 - d.sec + ((d.min > 0 or d.sec > 0) and 3600 or 0)
+end
+
+---------------------------------------------------------------------------
+-- Fetching
+---------------------------------------------------------------------------
+
+local function online()
+    local NetworkMgr = require("ui/network/manager")
+    local ok, on = pcall(function() return NetworkMgr:isWifiOn() and NetworkMgr:isConnected() end)
+    return ok and on and true or false
+end
+
+--- Fetch several addresses in a background process.
+-- urls: { name = url }. done(results): results[name] = body, or nil if it failed.
+function Brief.background(urls, done)
+    local ffiutil = require("ffi/util")
+    local UIManager = require("ui/uimanager")
+    local json = require("rapidjson")
+    local pid, fd = ffiutil.runInSubProcess(function(_, child_fd)
+        local Drive = require("pixel/drive")
+        local out = {}
+        for name, url in pairs(urls) do
+            local ok, code, body = pcall(Drive.fetch, url)
+            if ok and code == 200 then out[name] = body else out[name .. "_error"] = tostring(code) end
+        end
+        ffiutil.writeToFD(child_fd, json.encode(out), true)
+    end, true)
+    if not pid then return done({}) end
+    local raw, started = "", os.time()
+    local function poll()
+        if fd and ffiutil.getNonBlockingReadSize(fd) ~= 0 then
+            raw = raw .. (ffiutil.readAllFromFD(fd) or "")
+            fd = nil
+        end
+        if not ffiutil.isSubProcessDone(pid) then
+            if os.time() - started > 90 then ffiutil.terminateSubProcess(pid) end
+            return UIManager:scheduleIn(0.5, poll)
+        end
+        if fd then raw = raw .. (ffiutil.readAllFromFD(fd) or ""); fd = nil end
+        local ok, res = pcall(json.decode, raw)
+        done(ok and type(res) == "table" and res or {})
+    end
+    UIManager:scheduleIn(0.5, poll)
+end
+
+--- Addresses that are due, or nil when everything is fresh.
+function Brief.due(now)
+    local urls, place, feed = {}, Brief.getPlace(), Brief.feedUrl()
+    local w = cache():readSetting("weather")
+    -- (a time in the future means the clock changed: fetch again)
+    if place and not (w and now >= w.at and now - w.at < Brief.WEATHER_GAP) then
+        urls.weather = Brief.weatherUrl(place)
+    end
+    local got = Brief.feed_got
+    if feed and not (got and now >= got and now - got < Brief.FEED_GAP) then urls.feed = feed end
+    return next(urls) and urls or nil
+end
+
+--- Save what came back. Returns true if anything changed.
+function Brief.accept(res, now)
+    local changed = false
+    local w = res.weather and Brief.parseWeather(res.weather, now)
+    if w then cache():saveSetting("weather", w); changed = true end
+    local f = res.feed and Brief.parseFeed(res.feed, now)
+    if f then cache():saveSetting("feed", f); Brief.feed_got = now; changed = true end
+    if changed then cache():flush() end
+    for k, v in pairs(res) do
+        if k:match("_error$") then logger.warn("Pixel/Brief:", k, v) end
+    end
+    return changed
+end
+
+local on_change
+local function attempt()
+    if Brief.busy or not online() then return end
+    local urls = Brief.due(os.time())
+    if not urls then return end
+    Brief.busy = true
+    Brief.background(urls, function(res)
+        Brief.busy = false
+        if Brief.accept(res, os.time()) and on_change then on_change() end
+    end)
+end
+
+--- After waking: try a few times while Wi-Fi reconnects. `changed` is called on new data.
+function Brief.refresh(changed)
+    local UIManager = require("ui/uimanager")
+    on_change = changed
+    UIManager:unschedule(attempt)
+    for _, s in ipairs(Brief.ATTEMPTS) do UIManager:scheduleIn(s, attempt) end
+end
+
+--- Going to sleep: nothing may be left running.
+function Brief.stop()
+    require("ui/uimanager"):unschedule(attempt)
+end
+
+return Brief

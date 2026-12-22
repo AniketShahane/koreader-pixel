@@ -133,6 +133,7 @@ local function getFollow(url)
     end
     return nil, "too many redirects"
 end
+Drive.fetch = getFollow -- also used by the dashboard (pixel/brief.lua)
 
 --- List the folder. Returns { {id=, name=, size=}, ... } or nil, err.
 function Drive.list(folder_id, key)
