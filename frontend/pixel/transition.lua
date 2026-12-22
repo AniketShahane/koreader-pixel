@@ -10,10 +10,9 @@ How it works
   ui/uimanager.lua). We now have the old picture and the new picture.
 * We play 2-3 quick frames of dots over the changed area with the fast
   black-and-white "a2" refresh, put the real new picture back, and let
-  KOReader's refresh run. The specks a2 leaves behind are cleaned up the way
-  Settings > Pixel theme > Screen flashes says (pixel/flash.lua): by default a
-  black bar wipes across, otherwise a REAGL redraw, a white wipe, or the old
-  full flash. See SEQUENCES for the frames of each kind.
+  KOReader's refresh run as a REAGL redraw, which cleans up the specks a2
+  leaves without a black flash (pixel/flash.lua; Settings > Pixel theme >
+  Screen flashes). See SEQUENCES for the frames of each kind.
 
 Settings > Pixel theme > Halftone transitions switches each group on or off.
 ]]
@@ -190,13 +189,12 @@ local SEQUENCES = {
     out = { { "old", "new", 6, 0.9 }, { "old", "new", 14, 0.4 } },
 }
 
--- A short run of dot frames with the fast "a2" refresh (the slower "DU" one for the
--- soft style), then the real picture goes back into the buffer. How the specks get
--- cleaned up afterwards depends on the Screen flashes setting (pixel/flash.lua).
+-- A short run of dot frames with the fast "a2" refresh (the slower "DU" one for
+-- the soft style), then the real picture goes back into the buffer and the
+-- repaint's own refresh redraws it cleanly (REAGL, see pixel/flash.lua).
 -- Each frame is drawn while the panel is still showing the one before, and we wait
 -- for each frame to finish, or the Kindle merges them and nothing shows.
-local function play(p, x, y, w, h, style)
-    local Flash = require("pixel/flash")
+local function play(p, x, y, w, h, wf)
     local pics = { old = grab(p.snap, x, y, w, h), new = grab(Screen.bb, x, y, w, h) }
     local frames = { Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8), Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8) }
     local seed = floor(time.to_ms(time.now())) % 9973
@@ -206,14 +204,9 @@ local function play(p, x, y, w, h, style)
             drawDots(frame, pics[f[1]], pics.old, pics.new, f[2] and pics[f[2]], cells(f[3]), f[4], seed)
             Screen:refreshWaitForLast()
             Screen.bb:blitFrom(frame, x, y, 0, 0, w, h)
-            if style == "soft" then Screen:refreshFast(x, y, w, h) else Screen:refreshA2(x, y, w, h) end
+            if wf == "du" then Screen:refreshFast(x, y, w, h) else Screen:refreshA2(x, y, w, h) end
         end
         Screen:refreshWaitForLast()
-        if style == "white" then
-            Flash.blank(x, y, w, h)
-        elseif style == "wiper" then
-            Flash.wipe(x, y, w, h, pics.new)
-        end
     end)
     -- Whatever happened, the buffer ends up holding the real new picture.
     Screen.bb:blitFrom(pics.new, x, y, 0, 0, w, h)
@@ -222,7 +215,7 @@ local function play(p, x, y, w, h, style)
 end
 
 --- Called by UIManager:_repaint() after painting, before refreshing.
---- Returns whether dots played, over what share of the screen, and in which style.
+--- Returns whether dots played.
 function Transition.beforeRefresh(refresh_stack)
     Transition.painted = true
     local p = Transition.pending
@@ -240,7 +233,7 @@ function Transition.beforeRefresh(refresh_stack)
         region = region and region:combine(r.region) or r.region:copy()
     end
     local sw, sh = Screen:getWidth(), Screen:getHeight()
-    local played, frac, style = false, 0, nil
+    local played = false
     if region then
         local x0, y0 = max(0, floor(region.x)), max(0, floor(region.y))
         local x1 = min(sw, floor(region.x + region.w + 0.5))
@@ -248,16 +241,15 @@ function Transition.beforeRefresh(refresh_stack)
         local w, h = x1 - x0, y1 - y0
         -- Skip tiny changes (a clock, a highlight): only real screen changes get dots.
         if w > 0 and h > 0 and w * h >= sw * sh * 0.03 then
-            style = require("pixel/flash").dotStyle()
             Transition.playing = true
-            local ok, err = pcall(play, p, x0, y0, w, h, style)
+            local ok, err = pcall(play, p, x0, y0, w, h, require("pixel/flash").dotWaveform())
             Transition.playing = false
             if not ok then logger.warn("Pixel transition failed:", err) end
-            played, frac = true, (w * h) / (sw * sh)
+            played = true
         end
     end
     p.snap:free()
-    return played, frac, style
+    return played
 end
 
 ---------------------------------------------------------------------------
@@ -283,9 +275,9 @@ function Transition.install()
     local Flash = require("pixel/flash")
     Flash.install()
     UIManager.beforeRefreshHook = function(stack)
-        local ok, played, frac, style = pcall(Transition.beforeRefresh, stack)
+        local ok, played = pcall(Transition.beforeRefresh, stack)
         if not ok then logger.warn("Pixel transition hook failed:", played); played = false end
-        local ok2, err = pcall(Flash.finish, stack, played, frac, style)
+        local ok2, err = pcall(Flash.finish, stack, played)
         if not ok2 then logger.warn("Pixel flash failed:", err) end
     end
 

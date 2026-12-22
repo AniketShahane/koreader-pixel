@@ -446,20 +446,14 @@ function Pixel:addToMainMenu(menu_items)
     end
 
     local flash_styles = {
-        { id = "wiper", short = _("wiper bar"), text = _("Wiper bar (default)"),
-          help = _("After the dots, a black bar sweeps across the screen from left to right. The flash that cleans the screen happens only inside the moving bar, so the page is perfectly clean and the whole screen never goes black at once. Adds about half a second to a page turn.") },
-        { id = "smart", short = _("only when needed"), text = _("Only when needed"),
-          help = _("No flashes while you read. The Kindle keeps count of how much speck-prone drawing has happened, and when it's high, does one flash at a moment the screen changes anyway: opening a book, a new chapter, or waking up.") },
-        { id = "never", short = _("never"), text = _("Never"),
-          help = _("Never flash. Pages are cleaned with the Kindle's ghost-free REAGL mode. Faint grey traces can build up over a long session; use the full refresh gesture to clear them.") },
-        { id = "moments", short = _("chapters and wake"), text = _("At chapters, books and wake"),
-          help = _("Flash only when you open a book, start a new chapter, or wake the Kindle. Never anywhere else.") },
-        { id = "white", short = _("white wipe"), text = _("White wipe"),
-          help = _("The dots fade to blank white paper, then the new page is drawn. Never black, just a quick white blink.") },
-        { id = "soft", short = _("softer dots"), text = _("Softer dots"),
-          help = _("The dots are drawn with a slightly slower mode that leaves almost no specks, then cleaned up without a flash. The animation is a little slower and greyer.") },
-        { id = "classic", short = _("classic"), text = _("Classic (flash after every animation)"),
-          help = _("Like before: a black flash after every halftone animation, and KOReader's flash every few pages.") },
+        { id = "none", short = _("never"), text = _("Never flash (default)"),
+          help = _("The halftone dots play, then the page is redrawn with the Kindle's ghost-free REAGL mode instead of a black flash. Nothing in KOReader flashes any more: not page turns, menus, opening books, the sleep screen or waking up. The full refresh gesture still flashes, if you ever want to clear the screen by hand.") },
+        { id = "sleep", short = _("only at sleep"), text = _("Only when going to sleep"),
+          help = _("Like Never, but the screen does one flash while the sleep screen is drawn, so any faint traces are gone by the time you wake it.") },
+        { id = "soft", short = _("never, softer dots"), text = _("Never, with softer dots"),
+          help = _("Like Never, but the dots are drawn with a slightly slower mode that leaves almost no specks. The animation is a little slower and greyer.") },
+        { id = "classic", short = _("classic"), text = _("Classic (KOReader's flashes)"),
+          help = _("How it was before: a black flash after every halftone animation, and KOReader's usual flashes (every few pages, opening books, popups).") },
     }
     local flash_items = {}
     for _i, st in ipairs(flash_styles) do
