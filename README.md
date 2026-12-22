@@ -74,9 +74,9 @@ sentence of that book*.
   halftone landscape that follows the real sky (sun position, moon phase, cloud,
   rain, snow, fog, storms) with the next 12 hours of weather. **CONTINUE** goes
   back to your page, **LIBRARY** to your books. Tap **SET MY TOWN** the first time.
-  It can also list messages and calendar events from a private web address in
-  `koreader/dashboard_feed.txt` (the format is at the top of
-  [`frontend/pixel/brief.lua`](frontend/pixel/brief.lua)).
+  With a small script in your own Google account it also lists your next
+  calendar events and one article a day, which **SAVE AS BOOK** adds to your
+  library. Setup takes about 5 minutes: [`pixel/relay`](pixel/relay/README.md).
   The Kindle never wakes itself for this and never turns Wi-Fi on: it asks for
   the forecast at most once an hour, only after you press power. Weather is from
   [Open-Meteo](https://open-meteo.com). Settings > Pixel theme > Dashboard.

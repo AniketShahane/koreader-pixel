@@ -333,6 +333,44 @@ function Dashboard:paintEvents(bb, left, yy, inner, now, n)
     return yy
 end
 
+-- One article a day, with a button that turns it into a book. Needs 66 design px.
+function Dashboard:paintRead(bb, left, yy, inner, read)
+    local P = function(v) return self:P(v) end
+    self:rule(bb, left, yy + P(8), inner)
+    yy = yy + P(20)
+    local label = self.saving and "SAVING…" or read.saved and "OPEN" or self.save_failed and "TRY AGAIN" or "SAVE AS BOOK"
+    local t = self:text(label, "vt", 23, Theme.paper)
+    local w, h = t:getSize().w + 2 * P(13), P(44)
+    local bx = left + inner - w
+    Paint.notchedFill(bb, bx, yy + P(1), w, h, Theme.ink, P(5))
+    t:paintTo(bb, bx + P(13), yy + P(1) + floor((h - t:getSize().h) / 2))
+    t:free()
+    local tw = inner - w - P(16)
+    self:put(bb, "ONE GOOD READ" .. (read.source ~= "" and ", " .. Theme.upper(read.source) or ""), "vt", 22,
+        left, yy, 24, { color = GREY, max_width = tw })
+    self:put(bb, read.title, "mono", 16, left, yy + P(24), 22, { max_width = tw })
+    self:target(bx - P(10), yy - P(8), w + P(36), h + P(18), function() self:onRead(read) end)
+    return yy + P(46)
+end
+
+function Dashboard:onRead(read)
+    if self.saving then return end
+    if read.saved then
+        local ui = self.ui
+        UIManager:close(self)
+        return require("apps/filemanager/filemanagerutil").openFile(ui, read.path)
+    end
+    require("ui/network/manager"):runWhenOnline(function()
+        self.saving, self.save_failed = true, nil
+        UIManager:setDirty(self, "ui")
+        Brief.saveRead(read, function(ok)
+            self.saving, self.save_failed = nil, not ok
+            if ok then require("pixel/drive").refreshLibrary() end
+            if Dashboard.instance == self then UIManager:setDirty(self, "ui") end
+        end)
+    end)
+end
+
 function Dashboard:paintFeed(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local left, inner = x + P(26), self.width - 2 * P(26)
@@ -340,18 +378,31 @@ function Dashboard:paintFeed(bb, x, y, now)
     -- Old data says so, instead of pretending to be current
     local stale = now - needs.at > 15 * 60 and ("AS OF " .. (sameDay(needs.at, now) and "" or os.date("%a ", needs.at):upper())
         .. Dashboard.clock(needs.at)) or nil
+    local quiet = needs.phone_at and needs.phone_at > 0 and now - needs.phone_at > Brief.PHONE_QUIET
+    if quiet then stale = "NO WORD FROM PHONE SINCE " .. os.date("%a", needs.phone_at):upper() end
+    local read = Brief.read()
+
+    if needs.phone_at == 0 then -- calendar only: the phone isn't connected yet
+        local yy = y + P(446)
+        self:put(bb, #Brief.events(now, 1) > 0 and "COMING UP" or "NOTHING PLANNED", "vt", 66, left, yy, 60)
+        self:put(bb, stale or "", "vt", 22, left + inner, yy, 60, { align = "right", color = GREY })
+        yy = self:paintEvents(bb, left, yy + P(76), inner, now, read and 4 or 6)
+        if read then self:paintRead(bb, left, yy, inner, read) end
+        return
+    end
 
     if #needs.list == 0 then
         local yy = y + P(446)
         self:put(bb, "NOTHING NEEDS YOU", "vt", 66, left, yy, 60)
         yy = yy + P(70)
-        local line = needs.waiting == 0 and "Your phone is quiet."
+        local line = quiet and "" or needs.waiting == 0 and "Your phone is quiet."
             or (needs.waiting == 1 and "1 notification can wait." or needs.waiting .. " notifications can wait.")
         self:put(bb, line, "mono", 19, left, yy, 29)
         self:put(bb, stale or "", "vt", 22, left + inner, yy, 29, { align = "right", color = GREY })
         yy = yy + P(49)
         self:rule(bb, left, yy, inner)
-        self:paintEvents(bb, left, yy + P(14), inner, now, 4)
+        yy = self:paintEvents(bb, left, yy + P(14), inner, now, read and 3 or 4)
+        if read then self:paintRead(bb, left, yy, inner, read) end
         return
     end
 
@@ -379,11 +430,13 @@ function Dashboard:paintFeed(bb, x, y, now)
         yy = yy + P(58)
     end
     local bottom = y + self.height - P(70)
-    local room = floor((bottom - yy - P(56)) / P(32))
+    if n > 3 then read = nil end -- no space, and enough to deal with already
+    local room = floor((bottom - yy - P(read and 90 or 56)) / P(32))
     if room > 0 and #Brief.events(now, 1) > 0 then
         self:rule(bb, left, yy + P(9), inner)
-        yy = self:paintEvents(bb, left, yy + P(20), inner, now, min(4, room))
+        yy = self:paintEvents(bb, left, yy + P(20), inner, now, min(read and 3 or 4, room))
     end
+    if read then yy = self:paintRead(bb, left, yy, inner, read) end
     if needs.waiting > 0 and yy + P(34) < bottom then
         self:put(bb, needs.waiting == 1 and "1 OTHER CAN WAIT" or needs.waiting .. " OTHERS CAN WAIT", "vt", 22,
             left, yy + P(8), 26, { color = GREY })
