@@ -10,9 +10,9 @@ How it works
   ui/uimanager.lua). We now have the old picture and the new picture.
 * We play 2-3 quick frames of dots over the changed area with the fast
   black-and-white "a2" refresh, put the real new picture back, and let
-  KOReader's refresh run as a REAGL redraw, which cleans up the specks a2
-  leaves without a black flash (pixel/flash.lua; Settings > Pixel theme >
-  Screen flashes). See SEQUENCES for the frames of each kind.
+  KOReader's refresh run as a clean-up that only flashes the pixels that
+  changed, so the specks a2 leaves are wiped without the page going black
+  (pixel/flash.lua; Settings > Pixel theme > Screen flashes). See SEQUENCES for the frames of each kind.
 
 Settings > Pixel theme > Halftone transitions switches each group on or off.
 ]]
@@ -191,7 +191,7 @@ local SEQUENCES = {
 
 -- A short run of dot frames with the fast "a2" refresh (the slower "DU" one for
 -- the soft style), then the real picture goes back into the buffer and the
--- repaint's own refresh redraws it cleanly (REAGL, see pixel/flash.lua).
+-- repaint's own refresh cleans it up (see pixel/flash.lua).
 -- Each frame is drawn while the panel is still showing the one before, and we wait
 -- for each frame to finish, or the Kindle merges them and nothing shows.
 local function play(p, x, y, w, h, wf)
@@ -242,7 +242,7 @@ function Transition.beforeRefresh(refresh_stack)
         -- Skip tiny changes (a clock, a highlight): only real screen changes get dots.
         if w > 0 and h > 0 and w * h >= sw * sh * 0.03 then
             Transition.playing = true
-            local ok, err = pcall(play, p, x0, y0, w, h, require("pixel/flash").dotWaveform())
+            local ok, err = pcall(play, p, x0, y0, w, h, "a2")
             Transition.playing = false
             if not ok then logger.warn("Pixel transition failed:", err) end
             played = true
