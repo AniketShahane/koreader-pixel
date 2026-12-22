@@ -439,6 +439,33 @@ function Pixel:addToMainMenu(menu_items)
         })
     end
 
+    local flash_styles = {
+        { id = "wiper", short = _("wiper bar"), text = _("Wiper bar (default)"),
+          help = _("After the dots, a black bar sweeps across the screen from left to right. The flash that cleans the screen happens only inside the moving bar, so the page is perfectly clean and the whole screen never goes black at once. Adds about half a second to a page turn.") },
+        { id = "smart", short = _("only when needed"), text = _("Only when needed"),
+          help = _("No flashes while you read. The Kindle keeps count of how much speck-prone drawing has happened, and when it's high, does one flash at a moment the screen changes anyway: opening a book, a new chapter, or waking up.") },
+        { id = "never", short = _("never"), text = _("Never"),
+          help = _("Never flash. Pages are cleaned with the Kindle's ghost-free REAGL mode. Faint grey traces can build up over a long session; use the full refresh gesture to clear them.") },
+        { id = "moments", short = _("chapters and wake"), text = _("At chapters, books and wake"),
+          help = _("Flash only when you open a book, start a new chapter, or wake the Kindle. Never anywhere else.") },
+        { id = "white", short = _("white wipe"), text = _("White wipe"),
+          help = _("The dots fade to blank white paper, then the new page is drawn. Never black, just a quick white blink.") },
+        { id = "soft", short = _("softer dots"), text = _("Softer dots"),
+          help = _("The dots are drawn with a slightly slower mode that leaves almost no specks, then cleaned up without a flash. The animation is a little slower and greyer.") },
+        { id = "classic", short = _("classic"), text = _("Classic (flash after every animation)"),
+          help = _("Like before: a black flash after every halftone animation, and KOReader's flash every few pages.") },
+    }
+    local flash_items = {}
+    for _i, st in ipairs(flash_styles) do
+        table.insert(flash_items, {
+            text = st.text,
+            help_text = st.help,
+            radio = true,
+            checked_func = function() return require("pixel/flash").mode() == st.id end,
+            callback = function() G_reader_settings:saveSetting("pixel_flash_mode", st.id) end,
+        })
+    end
+
     menu_items.pixel_theme = {
         text = _("Pixel theme"),
         sub_item_table = {
@@ -561,6 +588,17 @@ function Pixel:addToMainMenu(menu_items)
                         callback = toggle("pixel_transitions_pages"),
                     },
                 },
+            },
+            {
+                text_func = function()
+                    local Flash = require("pixel/flash")
+                    for _i, st in ipairs(flash_styles) do
+                        if st.id == Flash.mode() then return T(_("Screen flashes: %1"), st.short) end
+                    end
+                    return _("Screen flashes")
+                end,
+                help_text = _("E-ink keeps faint traces of earlier pages, and the halftone dots leave specks. A black flash wipes them. Pick how this build cleans the screen."),
+                sub_item_table = flash_items,
             },
             {
                 text = _("Pixel sleep screen"),
