@@ -265,6 +265,12 @@ end
 
 function Pixel:onSuspend()
     require("pixel/drive").onSuspend()
+    require("pixel/brief").stop()
+end
+
+-- The sleep screen is going away: the dashboard comes first, then the book.
+function Pixel:onOutOfScreenSaver()
+    require("pixel/dashboard").onWake(self.ui)
 end
 
 function Pixel:onNetworkConnected()
@@ -599,6 +605,42 @@ function Pixel:addToMainMenu(menu_items)
                 end,
                 help_text = _("E-ink keeps faint traces of earlier pages, and the halftone dots leave specks. A black flash wipes them. Pick how this build cleans the screen."),
                 sub_item_table = flash_items,
+            },
+            {
+                text = _("Dashboard"),
+                sub_item_table = {
+                    {
+                        text = _("Show when the Kindle wakes"),
+                        help_text = _("Pressing power opens the dashboard: the time, the weather and what needs you, with a button back to your book. It only goes online after you press power and only if Wi-Fi is already on."),
+                        checked_func = on("pixel_dashboard"),
+                        callback = toggle("pixel_dashboard"),
+                    },
+                    {
+                        text_func = function()
+                            local p = require("pixel/brief").getPlace()
+                            return p and T(_("Town: %1"), p.name) or _("Town: not set")
+                        end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            require("pixel/dashboard").askPlace(function()
+                                if touchmenu_instance then touchmenu_instance:updateItems() end
+                            end)
+                        end,
+                    },
+                    {
+                        text = _("Temperature in Fahrenheit"),
+                        checked_func = function() return require("pixel/brief").fahrenheit() end,
+                        callback = function()
+                            G_reader_settings:saveSetting("pixel_dash_fahrenheit", not require("pixel/brief").fahrenheit())
+                        end,
+                    },
+                    {
+                        text = _("Hide message text until tapped"),
+                        help_text = _("The Kindle has no lock, so anyone who presses power sees the dashboard. With this on, it shows who wrote, but not what."),
+                        checked_func = function() return G_reader_settings:isTrue("pixel_dash_hide_text") end,
+                        callback = function() G_reader_settings:flipNilOrFalse("pixel_dash_hide_text") end,
+                    },
+                },
             },
             {
                 text = _("Pixel sleep screen"),

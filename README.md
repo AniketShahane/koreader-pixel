@@ -5,9 +5,9 @@ e-book reader for Kindle, Kobo and more) with a retro game-terminal look, and
 **Explain**: long-press any word and Claude tells you what it means *in that
 sentence of that book*.
 
-| Library | Reading | Explain | Options | Sleep |
-|---|---|---|---|---|
-| ![Library](pixel/screenshots/library.png) | ![Reading](pixel/screenshots/reading.png) | ![Explain](pixel/screenshots/explain.png) | ![Options](pixel/screenshots/options.png) | ![Sleep screen](pixel/screenshots/sleep.png) |
+| Library | Reading | Explain | Options | Sleep | Dashboard |
+|---|---|---|---|---|---|
+| ![Library](pixel/screenshots/library.png) | ![Reading](pixel/screenshots/reading.png) | ![Explain](pixel/screenshots/explain.png) | ![Options](pixel/screenshots/options.png) | ![Sleep screen](pixel/screenshots/sleep.png) | ![Dashboard](pixel/screenshots/dashboard.png) |
 
 *Screenshots from the Mac simulator at Kindle Paperwhite resolution.*
 
@@ -70,6 +70,16 @@ sentence of that book*.
   short flash at the end wipes away the specks it leaves, so the page is
   clean. Switch them off (popups/menus and page turns separately) in
   **Settings > Pixel theme > Halftone transitions**.
+- **Dashboard:** press power and, before your book, you get the time over a
+  halftone landscape that follows the real sky (sun position, moon phase, cloud,
+  rain, snow, fog, storms) with the next 12 hours of weather. **CONTINUE** goes
+  back to your page, **LIBRARY** to your books. Tap **SET MY TOWN** the first time.
+  It can also list messages and calendar events from a private web address in
+  `koreader/dashboard_feed.txt` (the format is at the top of
+  [`frontend/pixel/brief.lua`](frontend/pixel/brief.lua)).
+  The Kindle never wakes itself for this and never turns Wi-Fi on: it asks for
+  the forecast at most once an hour, only after you press power. Weather is from
+  [Open-Meteo](https://open-meteo.com). Settings > Pixel theme > Dashboard.
 - **Sleep screen:** the cover of the book as big halftone dots that fade into the page, with the title, chapter
   and a progress bar.
 - **Everything else:** pixel fonts, notched corners, pixel icons and capital
