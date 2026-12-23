@@ -512,7 +512,8 @@ function Brief.accept(res, now)
 end
 
 local on_change
-local function attempt()
+local attempt
+function attempt()
     if Brief.busy or not online() then return end
     local urls = Brief.due(os.time())
     if not urls then return end
@@ -520,6 +521,8 @@ local function attempt()
     Brief.background(urls, function(res)
         Brief.busy = false
         if Brief.accept(res, os.time()) and on_change then on_change() end
+        -- Everything arrived: the later tries aren't needed, and one would ask again
+        if not Brief.due(os.time()) then require("ui/uimanager"):unschedule(attempt) end
     end)
 end
 

@@ -72,6 +72,17 @@ expect("stays on this phone")
 if "482913" in words():
     raise SystemExit("the login code is on the screen")
 print("ok: the login code is nowhere")
+# Battery: once it's sorted, nothing of ours may keep the phone awake
+time.sleep(5)
+if "quiet:send" in adb("shell", "dumpsys", "power").split("Wake Locks:")[-1].split("Suspend Blockers:")[0]:
+    raise SystemExit("still keeping the phone awake")
+print("ok: the phone may sleep")
+# Silent notifications (music, downloads, maps) must not even reach the app: only 1, conversations, and 2, alerting
+policy = adb("shell", "su 0 abx2xml /data/system/notification_policy.xml - || su 0 cat /data/system/notification_policy.xml", check=False)
+types = re.search(r'app\.quiet/[^>]*>\s*<approved[^>]*types="(\d+)"', policy)
+if not types or types[1] != "3":
+    raise SystemExit("silent notifications reach the app: " + str(re.findall(r"<[^>]*app\.quiet[^>]*>[^>]*>", policy)))
+print("ok: silent notifications don't reach the app")
 tap("Setup", scroll=False)
 # The key store, the shrunk SDK and TLS, all the way to a real "no" from Anthropic
 tap("Anthropic API key")

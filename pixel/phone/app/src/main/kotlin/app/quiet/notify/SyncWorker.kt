@@ -16,7 +16,7 @@ import app.quiet.QuietApp
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 
-/** Tries again when there's network, and says "still here" twice a day. */
+/** Tries again when there's network, and says "still here" when nothing else did for half a day. */
 class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): ListenableWorker.Result {
         val engine = (applicationContext as QuietApp).engine
@@ -25,7 +25,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
             Listener.wakeUp(applicationContext)
             Thread.sleep(5_000)
         }
-        return if (runBlocking { engine.sync(force = true) } || runAttemptCount >= 6) Result.success() else Result.retry()
+        return if (runBlocking { engine.sync(report = true) } || runAttemptCount >= 6) Result.success() else Result.retry()
     }
 
     companion object {
@@ -38,9 +38,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
         }
 
         fun heartbeat(c: Context) {
-            val work = PeriodicWorkRequest.Builder(SyncWorker::class.java, 12, TimeUnit.HOURS)
-                .setInitialDelay(12, TimeUnit.HOURS).setConstraints(online).build()
-            WorkManager.getInstance(c).enqueueUniquePeriodicWork("heartbeat", ExistingPeriodicWorkPolicy.KEEP, work)
+            val work = PeriodicWorkRequest.Builder(SyncWorker::class.java, 12, TimeUnit.HOURS, 2, TimeUnit.HOURS)
+                .setConstraints(online).build()
+            WorkManager.getInstance(c).enqueueUniquePeriodicWork("heartbeat", ExistingPeriodicWorkPolicy.UPDATE, work)
         }
 
         fun stop(c: Context) = WorkManager.getInstance(c).cancelAllWork()

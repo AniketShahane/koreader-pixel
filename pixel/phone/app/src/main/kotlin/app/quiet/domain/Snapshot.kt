@@ -8,9 +8,6 @@ import org.json.JSONObject
 data class Snapshot(val waiting: Int, val needs: List<Sealed>) {
     data class Sealed(val id: String, val at: Long, val box: String)
 
-    /** Changes when the Kindle's list should. Only counting more doesn't: that isn't worth the battery. */
-    val print get() = needs.joinToString(",") { it.id }
-
     fun toJson(phoneKey: String): String = JSONObject()
         .put("key", phoneKey)
         .put("waiting", waiting)
@@ -27,12 +24,17 @@ data class Snapshot(val waiting: Int, val needs: List<Sealed>) {
         fun of(sorted: List<Pair<Note, Verdict>>, sealKey: ByteArray, now: Long) = Snapshot(
             waiting = sorted.count { it.second.kind == Kind.COUNT },
             needs = shown(sorted, now).map { n ->
-                // A changed text is a new message, so it comes back after "done"
-                val id = Seal.name(sealKey, "${n.key}|${n.at}|${n.who}|${n.text}")
+                val id = Seal.name(sealKey, "${n.key}|${mark(n)}")
                 val at = minOf(n.at, now)
                 Sealed(id, at, Seal.seal(sealKey, inside(n), "quiet-1|$id|$at"))
             },
         )
+
+        /**
+         * A changed text is a new message, so it comes back after "done". So does the same text from a person,
+         * later; an app that posts the same thing again has nothing new to say.
+         */
+        fun mark(n: Note) = "${if (n.person) n.at else 0}|${n.who}|${n.text}"
 
         fun shown(sorted: List<Pair<Note, Verdict>>, now: Long) = sorted
             .filter { it.second.kind == Kind.SHOW && now - it.first.at < KEEP }
