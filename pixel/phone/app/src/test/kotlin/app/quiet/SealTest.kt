@@ -54,6 +54,34 @@ class SealTest {
         assertEquals(0, Snapshot.of(show(note(1, at = 10)), key, 100_000).needs.size) // over a day old
         assertEquals(100_000L, Snapshot.of(show(note(1, at = 100_900)), key, 100_000).needs[0].at)
         assertEquals("🎉🎉…", Snapshot.cut("🎉🎉🎉🎉", 3))
+        // With the largest message there is, a logo still fits in what the relay takes
+        val logo = "A".repeat(Snapshot.LOGO_CHARS)
+        val most = Snapshot.of(show(Note("k", "p", "🎉".repeat(40), "🎉".repeat(90), "🎉".repeat(600), 99_999, group = "🎉".repeat(90))), key, 100_000) { logo }
+        assertTrue("${most.needs[0].box.length}", most.needs[0].box.length <= 4000)
+        // Whether there is a logo can't be told from the size
+        assertEquals(Snapshot.inside(note(1)).length, Snapshot.inside(note(1), logo).length)
+    }
+
+    @Test fun `messages in a row stay apart`() {
+        assertEquals("Hey\nyou there?\ncall me", Snapshot.cutLines("Hey \n\n  you\tthere?\r\ncall me\n", 500))
+        assertEquals("Hey\nyo…", Snapshot.cutLines("Hey\nyou there?", 7))
+        assertEquals("Hey you there?", Snapshot.cut("Hey\nyou there?", 500))
+        assertEquals("a\nb", JSONObject(Snapshot.inside(note(1, "a\nb"))).getString("text"))
+    }
+
+    @Test fun `logos`() {
+        val w = 192
+        fun picture(on: (Int, Int) -> Boolean) = IntArray(w * w) { if (on(it % w, it / w)) 255 else 0 }
+        fun dot(b: ByteArray, x: Int, y: Int) = b[(y * 48 + x) / 8].toInt() shr (7 - x % 8) and 1
+        // A cross in the middle with an empty edge fills the whole logo
+        val cross = Snapshot.logo(picture { x, y -> x in 40..151 && y in 40..151 && (x in 80..111 || y in 80..111) }, w)!!
+        assertEquals(288, cross.size)
+        assertEquals(listOf(0, 1, 1, 1, 0), listOf(dot(cross, 0, 0), dot(cross, 24, 0), dot(cross, 0, 24), dot(cross, 47, 24), dot(cross, 47, 47)))
+        // A wide shape keeps its proportions
+        val wide = Snapshot.logo(picture { x, y -> x in 20..171 && y in 90..101 }, w)!!
+        assertEquals(listOf(0, 1, 0), listOf(dot(wide, 24, 5), dot(wide, 24, 24), dot(wide, 24, 42)))
+        assertNull(Snapshot.logo(picture { _, _ -> false }, w))
+        assertNull(Snapshot.logo(picture { _, _ -> true }, w)) // a full square says nothing
     }
 
     @Test fun `pairing over a real socket, and an example for the Kindle's test`() {

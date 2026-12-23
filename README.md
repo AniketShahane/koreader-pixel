@@ -77,11 +77,11 @@ sentence of that book*.
   clean. Switch them off (popups/menus and page turns separately) in
   **Settings > Pixel theme > Halftone transitions**.
 - **Dashboard:** press power and, before your book, you get only what needs you:
-  the few messages that matter, your next events and one article a day, which
-  **SAVE AS BOOK** adds to your library. The articles can come from a Google Doc of
+  the few messages that matter with the logo of their app, your next events and one article a day,
+  each in its own box. **SAVE** adds the article to your library. The articles can come from a Google Doc of
   your own; tap the title to see that list, with what's read and what isn't. On top is the time and a small strip of sky
-  that follows the real weather; tap it for the next 12 hours. **CONTINUE** goes
-  back to your page, **LIBRARY** to your books.
+  that follows the real weather; tap it for the next 12 hours. Tap the
+  book to go back to your page, or the shelf for your library.
   Messages come from a small Android app ([`pixel/phone`](pixel/phone/README.md)) through a
   script in your own Google account ([`pixel/relay`](pixel/relay/README.md)). They are
   encrypted on the phone, and only your Kindle has the key.

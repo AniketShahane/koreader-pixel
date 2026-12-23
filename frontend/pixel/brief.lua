@@ -36,7 +36,7 @@ local util = require("util")
 local Brief = {
     WEATHER_GAP = 60 * 60,  -- seconds between forecasts
     FEED_GAP = 30,          -- presses closer together than this reuse the feed
-    MAX_NEEDS = 5,          -- a short list, on purpose
+    MAX_NEEDS = 10,         -- what the phone sends at most
     KEEP = 24 * 3600,       -- a message is forgotten after a day, here too
     PHONE_QUIET = 26 * 3600, -- the phone reports at least once a day; longer means it stopped
     ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
@@ -305,7 +305,7 @@ function Brief.parseFeed(json, now)
             local text = Secure.open(key, m.box, string.format("quiet-1|%s|%d", m.id, m.at))
             local ok2, t = pcall(require("rapidjson").decode, text or "")
             if ok2 and type(t) == "table" and str(t.who) ~= "" then
-                table.insert(feed.needs, { id = m.id, who = t.who, app = str(t.app), text = str(t.text), at = m.at })
+                table.insert(feed.needs, { id = m.id, who = t.who, app = str(t.app), text = str(t.text), icon = str(t.icon), at = m.at })
             else
                 feed.locked = feed.locked + 1
             end

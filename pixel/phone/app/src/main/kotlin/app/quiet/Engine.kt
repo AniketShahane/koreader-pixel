@@ -174,7 +174,7 @@ class Engine(private val app: Context) {
         val print = needs.associate { it.key to Snapshot.mark(it) }
         if (print == shown && !(report && Pace.mustReport(state.value.sentAt, now()))) return@withLock true
         try {
-            val r = Relay.post(k.address, Snapshot.of(sorted, Seal.unhex(k.seal), now()).toJson(k.phone))
+            val r = Relay.post(k.address, Snapshot.of(sorted, Seal.unhex(k.seal), now()) { Listener.instance?.logo(it) }.toJson(k.phone))
             if (r.optBoolean("ok")) {
                 journal.sent(needs.filter { shown?.get(it.key) != Snapshot.mark(it) }.map(Diary::id), now())
                 shown = print
