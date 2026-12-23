@@ -37,7 +37,15 @@ local Flash = {
     DEFAULT = "smooth",
     STYLES = { "smooth", "classic" },
     user_full_until = nil,
+    wake_until = nil,       -- the one real flash allowed just after waking
+    WAKE_FLASH_S = 3,
 }
+
+--- Wake flash: one real full flash when the sleep screen goes away, like stock
+--- KOReader. The sleep cover sits still for hours, and only GC16 clears that mark.
+function Flash.wakeFlash()
+    return not G_reader_settings or G_reader_settings:nilOrTrue("pixel_wake_flash")
+end
 
 function Flash.mode()
     local m = G_reader_settings and G_reader_settings:readSetting("pixel_flash_style")
@@ -77,6 +85,10 @@ local function realFlashAllowed()
     return Flash.user_full_until ~= nil and time.now() < Flash.user_full_until
 end
 
+local function wakeFlashAllowed()
+    return Flash.wakeFlash() and Flash.wake_until ~= nil and time.now() < Flash.wake_until
+end
+
 --- Called on every repaint, after any dots played (see transition.lua).
 function Flash.finish(stack, played)
     if not played then return end
@@ -114,13 +126,24 @@ function Flash.install()
         if type(orig) == "function" and type(calm_fn) == "function" then
             Screen[name] = function(self, ...)
                 if realFlashAllowed() then return orig(self, ...) end
+                if name == "refreshFullImp" and wakeFlashAllowed() then
+                    Flash.wake_until = nil -- once per wake
+                    return orig(self, ...)
+                end
                 return calm_fn(self, ...)
             end
         else
             logger.warn("Pixel flash: screen has no", name)
         end
     end
-    logger.info("Pixel flash: installed, style", Flash.mode(), "GL16 id", tostring(gl16()))
+    logger.info("Pixel flash: installed, style", Flash.mode(), "GL16 id", tostring((gl16())))
+
+    local Screensaver = require("ui/screensaver")
+    local orig_ss_close = Screensaver.close
+    function Screensaver:close(...)
+        Flash.wake_until = time.now() + time.s(Flash.WAKE_FLASH_S)
+        return orig_ss_close(self, ...)
+    end
 
     local DeviceListener = require("device/devicelistener")
     local orig_fr = DeviceListener.onFullRefresh
