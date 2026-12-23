@@ -66,6 +66,7 @@ data class State(
 class Engine(private val app: Context) {
     private val secrets = Secrets(app)
     private val prefs = Prefs(app)
+    private val power = app.getSystemService(PowerManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val one = Mutex()
     val state = MutableStateFlow(State())
@@ -90,7 +91,6 @@ class Engine(private val app: Context) {
     private var job: Job? = null
     private var due = 0L
     private var screen: BroadcastReceiver? = null // only there while something waits for the screen to go off
-    private val power = app.getSystemService(PowerManager::class.java)
 
     /** The listener is there: after a restart nobody knows what the Kindle has. */
     fun start() {
