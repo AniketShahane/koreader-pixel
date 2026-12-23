@@ -360,7 +360,7 @@ class Engine(private val app: Context) {
                 choices = Choices()
                 shown = null
                 answers.clear()
-                state.value = State()
+                state.update { State(version = it.version, update = it.update) }
             }
             publish()
         }
