@@ -72,7 +72,8 @@ release here. There's no check in the background. One tap downloads and installs
   would still ask you before installing anything else.
 - GitHub sees your network address and that something asked for the file. Nothing else is sent.
 
-To publish: sign the tested build, then upload `Quiet-1.N.apk` and after it `version.txt` with `N`.
+To publish: sign the tested build, put it in `pixel/quiet-release` as `quiet.apk` with its number in `version.txt`,
+and merge that. A workflow checks the signature and puts both in the release.
 
 ## Build
 

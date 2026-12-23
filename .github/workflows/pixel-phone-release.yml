@@ -1,0 +1,50 @@
+name: Pixel phone app release
+
+# Puts the signed app from pixel/quiet-release in the `quiet-app` prerelease, where the app looks for
+# updates. It was signed elsewhere: the key isn't here on purpose. This only checks that it's the right one.
+
+on:
+  push:
+    branches:
+      - pixel
+    paths:
+      - pixel/quiet-release/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pixel-phone-release
+
+jobs:
+
+  publish:
+    name: Publish the signed app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # for the prerelease
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SIGNER: 588b08fce8df8783c4d43bd0b8d8501dd31f0aa32c8911090d00ac33fcdd09ca
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check and publish
+        run: |
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          cd pixel/quiet-release
+          version="$(cat version.txt)"
+          [[ "$version" =~ ^[1-9][0-9]*$ ]]
+          "$tools/apksigner" verify --min-sdk-version 34 --print-certs quiet.apk | tee certs.txt
+          grep -q "certificate SHA-256 digest: $SIGNER" certs.txt
+          "$tools/aapt2" dump badging quiet.apk | grep -q "^package: name='app.quiet' versionCode='$version' "
+          gh release view quiet-app > /dev/null 2>&1 || gh release create quiet-app --prerelease --title "Quiet, the phone app" \
+            --notes "Signed versions of pixel/phone. The app gets its updates here."
+          cp quiet.apk "Quiet-1.$version.apk"
+          # The number last, so the app never hears of a version that isn't there yet
+          gh release upload quiet-app "Quiet-1.$version.apk" --clobber
+          gh release upload quiet-app version.txt --clobber
