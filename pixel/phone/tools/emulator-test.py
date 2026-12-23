@@ -24,13 +24,13 @@ def words():
 
 
 def find(text, scroll=True):
-    for _ in range(12):
+    for _ in range(20):
         hits = [(t.lower() != text.lower(), b) for t, b, _ in screen() if text.lower() in t.lower()]
         if hits:
             return min(hits)[1]  # the whole text before a part of one
         if not scroll:
             break
-        adb("shell", "input", "swipe", "500", "1500", "500", "900", "300")
+        adb("shell", "input", "swipe", "500", "1200", "500", "700", "300")
     raise SystemExit(f"'{text}' isn't on the screen: {words()}")
 
 
@@ -76,7 +76,8 @@ tap("Setup", scroll=False)
 # The key store, the shrunk SDK and TLS, all the way to a real "no" from Anthropic
 tap("Anthropic API key")
 adb("shell", "input", "text", "sk-ant-not-a-real-key")
-adb("shell", "input", "keyevent", "KEYCODE_ESCAPE")
+if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
 time.sleep(2)
 tap("Save key")
 adb("shell", "input", "swipe", "500", "700", "500", "2000", "100")

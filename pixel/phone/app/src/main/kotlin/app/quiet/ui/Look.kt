@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.isSensitiveData
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -123,11 +125,12 @@ fun Field(state: TextFieldState, hint: String, max: Int, secret: Boolean = false
             inner()
         }
     }
+    val box = Modifier.fillMaxWidth().semantics { isSensitiveData = true }
     // Hidden as you type, and can't be copied out again
-    if (secret) BasicSecureTextField(state, Modifier.fillMaxWidth(), textStyle = style, inputTransformation = limit,
+    if (secret) BasicSecureTextField(state, box, textStyle = style, inputTransformation = limit,
         cursorBrush = SolidColor(c.ink), decorator = frame)
     // Not something a keyboard should learn or suggest
-    else BasicTextField(state, Modifier.fillMaxWidth(), textStyle = style, inputTransformation = limit, lineLimits = TextFieldLineLimits.SingleLine,
+    else BasicTextField(state, box, textStyle = style, inputTransformation = limit, lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (digits) KeyboardType.Number else KeyboardType.Password),
         cursorBrush = SolidColor(c.ink), decorator = frame)
 }

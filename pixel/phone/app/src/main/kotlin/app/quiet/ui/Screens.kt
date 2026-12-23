@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -71,7 +72,7 @@ private val TABS = listOf("Now", "Sorting", "Setup")
 fun QuietScreens(state: State, actions: Actions, first: Int? = null, clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
     CompositionLocalProvider(LocalColors provides systemColors()) {
         var tab by rememberSaveable { mutableIntStateOf(first ?: if (state.ready) 0 else 2) }
-        Column(Modifier.fillMaxSize().background(c.paper)) {
+        Column(Modifier.fillMaxSize().background(c.paper).semantics { isSensitiveData = true }) {
             Header(state, clock())
             Column(
                 Modifier.weight(1f).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 20.dp),
