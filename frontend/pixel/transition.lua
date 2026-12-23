@@ -8,10 +8,9 @@ How it works
 * KOReader paints the new state into the screen buffer as usual. Just before
   it refreshes the e-ink, UIManager calls `beforeRefresh` (one line added to
   ui/uimanager.lua). We now have the old picture and the new picture.
-* We play 2-3 quick frames of dots over the changed area with the fast
-  black-and-white "a2" refresh, put the real new picture back, and let
-  KOReader's refresh run as a clean-up that only flashes the pixels that
-  changed, so the specks a2 leaves are wiped without the page going black
+* We play 2-3 frames of dots over the changed area, drawn with the GL16
+  waveform so they leave no residue, put the real new picture back, and let
+  KOReader's refresh run as a REAGL redraw, without a flash
   (pixel/flash.lua; Settings > Pixel theme > Screen flashes). See SEQUENCES for the frames of each kind.
 
 Settings > Pixel theme > Halftone transitions switches each group on or off.
@@ -189,12 +188,11 @@ local SEQUENCES = {
     out = { { "old", "new", 6, 0.9 }, { "old", "new", 14, 0.4 } },
 }
 
--- A short run of dot frames with the fast "a2" refresh (the slower "DU" one for
--- the soft style), then the real picture goes back into the buffer and the
+-- A short run of dot frames (GL16, or a2 for classic: see pixel/flash.lua), then the real picture goes back into the buffer and the
 -- repaint's own refresh cleans it up (see pixel/flash.lua).
 -- Each frame is drawn while the panel is still showing the one before, and we wait
 -- for each frame to finish, or the Kindle merges them and nothing shows.
-local function play(p, x, y, w, h, wf)
+local function play(p, x, y, w, h)
     local pics = { old = grab(p.snap, x, y, w, h), new = grab(Screen.bb, x, y, w, h) }
     local frames = { Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8), Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8) }
     local seed = floor(time.to_ms(time.now())) % 9973
@@ -204,7 +202,7 @@ local function play(p, x, y, w, h, wf)
             drawDots(frame, pics[f[1]], pics.old, pics.new, f[2] and pics[f[2]], cells(f[3]), f[4], seed)
             Screen:refreshWaitForLast()
             Screen.bb:blitFrom(frame, x, y, 0, 0, w, h)
-            if wf == "du" then Screen:refreshFast(x, y, w, h) else Screen:refreshA2(x, y, w, h) end
+            require("pixel/flash").dotFrame(x, y, w, h)
         end
         Screen:refreshWaitForLast()
     end)
@@ -242,7 +240,7 @@ function Transition.beforeRefresh(refresh_stack)
         -- Skip tiny changes (a clock, a highlight): only real screen changes get dots.
         if w > 0 and h > 0 and w * h >= sw * sh * 0.03 then
             Transition.playing = true
-            local ok, err = pcall(play, p, x0, y0, w, h, "a2")
+            local ok, err = pcall(play, p, x0, y0, w, h)
             Transition.playing = false
             if not ok then logger.warn("Pixel transition failed:", err) end
             played = true

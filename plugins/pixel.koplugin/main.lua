@@ -446,12 +446,11 @@ function Pixel:addToMainMenu(menu_items)
     end
 
     local flash_styles = {
-        { id = "changed", short = _("only what changed"), text = _("Clean only what changed (default)"),
-          help = _("E-ink needs a flash to wipe away traces of the last screen. Here the flash only touches the pixels that changed (the dots, the old and new letters), so the screen stays clean but the page never goes black.") },
-        { id = "never", short = _("never"), text = _("Never clean"),
-          help = _("No clean-up at all. Faint traces of earlier screens build up; the full refresh gesture clears them.") },
+        { id = "smooth", short = _("never"), text = _("Never flash (default)"),
+          help = _("The halftone dots are drawn with the Kindle's smooth grey mode, which leaves no traces, and nothing in KOReader flashes. If you see old traces from earlier builds, do the full refresh gesture once.") },
         { id = "classic", short = _("classic"), text = _("Classic black flashes"),
-          help = _("KOReader's normal flashes: the whole area goes black every few pages and after each halftone animation.") },
+          help = _("KOReader's normal flashes, with the faster black-and-white dots."),
+        },
     }
     local flash_items = {}
     for _i, st in ipairs(flash_styles) do

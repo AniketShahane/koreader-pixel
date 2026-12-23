@@ -1,32 +1,28 @@
 --[[--
 Screen flashes: keep the halftone dots, keep the screen clean, no black page.
 
-Why e-ink needs flashes at all: only the GC16 waveform drives a pixel all the
-way through black and white to its new grey, which is what removes ghosting
-(the faint trace of what was there before). Non-flashing waveforms (REAGL,
-GL16, AUTO) only nudge pixels; and the fast a2 waveform the halftone dots use
-leaves the most residue. Turning every flash into REAGL (the previous version)
-let ghosting pile up on every screen.
+What the Kindle showed (video, Dec 23): no black flashes, but faint dotted
+copies of earlier pages' text stay between the lines. That residue is made by
+the dot animation itself: its frames were drawn with the fast 1-bit a2
+waveform, which leaves pixels a little off their true grey. Nothing non-
+flashing (REAGL) can pull them back, and a "clean only what changed" GC16
+partial (the previous version) skips them, because to the driver those pixels
+didn't change: they're meant to be white and are white in memory.
 
-What a "flash" really is: GC16 sent as a FULL update, which drives every pixel
-of the area, so the whole area goes black. Sent as a PARTIAL update, the
-driver only drives the pixels that changed since the last refresh (KOReader's
-own notes on MTK call this "GC16_PARTIAL, i.e., a flash of every changed
-pixel"). So the clean-up still happens, but only where something changed: the
-dots that are resolving, the letters of the old and new page. White paper and
-anything that stays put doesn't blink, so the page never goes black.
+So the fix is at the source: the dot frames are now drawn with GL16, the
+proper 16-level non-flashing waveform (in night mode, the night REAGL one), which puts every
+pixel it touches at its real grey. No a2 means no a2 residue, so there's
+nothing that needs a flash. Each frame takes a little longer than a2.
 
-So this module works at the bottom of the stack: the screen's flashing
-refresh functions (refreshFullImp, refreshFlashUIImp, refreshFlashPartialImp)
-send GC16 as a partial update instead. Every caller (every 6th page, opening
-books, menus, popups, the sleep screen, after the halftone dots) keeps its
-clean-up, minus the black page.
+Every other flashing refresh KOReader asks for (every 6th page, popups,
+opening books, sleep screen) is sent as the non-flashing twin: REAGL on the
+Paperwhite 12.
 
 Settings > Pixel theme > Screen flashes (pixel_flash_style):
-* changed  (default) Clean only the pixels that changed (GC16 partial).
-* never    No clean-up flashes at all (REAGL). Ghosting builds up.
-* classic  KOReader's normal black flashes.
-The full refresh gesture always does a real full flash.
+* smooth   (default) GL16 dots, no flashes.
+* classic  KOReader's normal black flashes, a2 dots.
+The full refresh gesture always does a real full flash (use it once to wipe
+residue left by older builds).
 ]]
 
 local Device = require("device")
@@ -34,10 +30,12 @@ local logger = require("logger")
 local time = require("ui/time")
 local Screen = Device.screen
 
+local ffi = require("ffi")
+
 local Flash = {
     installed = false,
-    DEFAULT = "changed",
-    STYLES = { "changed", "never", "classic" },
+    DEFAULT = "smooth",
+    STYLES = { "smooth", "classic" },
     user_full_until = nil,
 }
 
@@ -49,6 +47,30 @@ function Flash.mode()
     return Flash.DEFAULT
 end
 
+-- The GL16 waveform id for this screen, or nil if we can't tell (then a2 is used).
+local function gl16()
+    local ok, v = pcall(function()
+        if Device:isMTK() then return ffi.C.MTK_WAVEFORM_MODE_GL16 end
+        if Device:isKindle() then return ffi.C.WAVEFORM_MODE_GL16 end
+    end)
+    if ok then return v end
+end
+
+--- Draw one halftone frame that is already in the screen buffer.
+function Flash.dotFrame(x, y, w, h)
+    if Flash.mode() ~= "classic" and Screen.mech_refresh then
+        -- Night mode: the driver doesn't load GL16 then; the normal partial refresh
+        -- picks the right night waveform (GLKW16) and update mode by itself.
+        if Screen.night_mode then return Screen:refreshPartial(x, y, w, h) end
+        local wf = gl16()
+        if wf then
+            local rx, ry, rw, rh = Screen:calculateRealCoordinates(x, y, w, h)
+            return Screen:mech_refresh(false, wf, rx, ry, rw, rh)
+        end
+    end
+    return Screen:refreshA2(x, y, w, h)
+end
+
 -- A real full flash is let through for classic, and for the refresh gesture.
 local function realFlashAllowed()
     if Flash.mode() == "classic" then return true end
@@ -56,17 +78,13 @@ local function realFlashAllowed()
 end
 
 --- Called on every repaint, after any dots played (see transition.lua).
---- After the dots the area must be cleaned: ask for a flash, which the screen
---- turns into "clean what changed" (or REAGL for never).
 function Flash.finish(stack, played)
     if not played then return end
     for _, r in ipairs(stack) do
         if Flash.mode() == "classic" then
             if r.mode ~= "full" and not r.mode:find("flash") then r.mode = "flashui" end
-        elseif Flash.mode() == "never" then
-            r.mode = "partial"
         else
-            r.mode = "full"
+            r.mode = "partial" -- REAGL: redraws the whole area, no flash
         end
     end
 end
@@ -75,15 +93,7 @@ function Flash.install()
     if Flash.installed then return end
     Flash.installed = true
 
-    -- GC16 sent as a partial update: only changed pixels are driven.
-    local gc16 = Screen.waveform_full
-    local function cleanChanged(self, x, y, w, h, dither)
-        if gc16 and self.mech_refresh then
-            return self:mech_refresh(false, gc16, x, y, w, h, dither)
-        end
-        return Screen.refreshPartialImp(self, x, y, w, h, dither)
-    end
-    local calm = { -- "never": the non-flashing twin
+    local calm = {
         refreshFullImp = Screen.refreshPartialImp,
         refreshFlashPartialImp = Screen.refreshPartialImp,
         refreshFlashUIImp = Screen.refreshUIImp,
@@ -93,13 +103,13 @@ function Flash.install()
         if type(orig) == "function" and type(calm_fn) == "function" then
             Screen[name] = function(self, ...)
                 if realFlashAllowed() then return orig(self, ...) end
-                if Flash.mode() == "never" then return calm_fn(self, ...) end
-                return cleanChanged(self, ...)
+                return calm_fn(self, ...)
             end
         else
             logger.warn("Pixel flash: screen has no", name)
         end
     end
+    logger.info("Pixel flash: installed, style", Flash.mode(), "GL16 id", tostring(gl16()))
 
     local DeviceListener = require("device/devicelistener")
     local orig_fr = DeviceListener.onFullRefresh
