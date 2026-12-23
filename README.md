@@ -85,10 +85,12 @@ sentence of that book*.
   Messages come from a small Android app ([`pixel/phone`](pixel/phone/README.md)) through a
   script in your own Google account ([`pixel/relay`](pixel/relay/README.md)). They are
   encrypted on the phone, and only your Kindle has the key.
-  The Kindle never wakes itself for this and never turns Wi-Fi on. Weather is from
+  The Kindle goes online for this only when Wi-Fi is already on. Weather is from
   [Open-Meteo](https://open-meteo.com). Settings > Pixel theme > Dashboard.
 - **Sleep screen:** the cover of the book as big halftone dots that fade into the page, with the title, chapter
-  and a progress bar.
+  and a progress bar. With the phone app connected, one line of numbers says how many messages
+  are new, how many need you and how many events are left today, as of when you locked it. It can also
+  check every 30 minutes, hour or 3 hours while locked, which costs battery and is off until you choose it.
 - **Everything else:** pixel fonts, notched corners, pixel icons and capital
   letters on buttons across KOReader's menus and dialogs.
 

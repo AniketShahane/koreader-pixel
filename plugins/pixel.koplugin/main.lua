@@ -261,16 +261,19 @@ end
 -- library and the reader have a Pixel instance; the Drive module keeps one
 -- shared state, and its own gap check stops double syncs.
 function Pixel:onResume()
+    require("pixel/glance").onUnlock()
     require("pixel/drive").onResume()
 end
 
 function Pixel:onSuspend()
     require("pixel/drive").onSuspend()
     require("pixel/brief").stop()
+    require("pixel/glance").onLock()
 end
 
 -- The sleep screen is going away: the dashboard comes first, then the book.
 function Pixel:onOutOfScreenSaver()
+    require("pixel/glance").onUnlock()
     require("pixel/dashboard").onWake(self.ui)
 end
 
@@ -472,6 +475,12 @@ function Pixel:addToMainMenu(menu_items)
     end
     local function on(key) return function() return G_reader_settings:nilOrTrue(key) end end
 
+    local function glanceWords(minutes)
+        if minutes == 0 then return _("only when locking") end
+        if minutes < 60 then return T(_("every %1 minutes"), minutes) end
+        return minutes == 60 and _("every hour") or T(_("every %1 hours"), minutes / 60)
+    end
+
     local model_items = {}
     for _i, m in ipairs(Claude.MODELS) do
         table.insert(model_items, {
@@ -655,7 +664,7 @@ function Pixel:addToMainMenu(menu_items)
                 sub_item_table = {
                     {
                         text = _("Show when the Kindle wakes"),
-                        help_text = _("Pressing power opens the dashboard: the time, the weather and what needs you, with a button back to your book. It only goes online after you press power and only if Wi-Fi is already on."),
+                        help_text = _("Pressing power opens the dashboard: the time, the weather and what needs you, with a button back to your book. It goes online after you press power, and only if Wi-Fi is already on."),
                         checked_func = on("pixel_dashboard"),
                         callback = toggle("pixel_dashboard"),
                     },
@@ -697,6 +706,46 @@ function Pixel:addToMainMenu(menu_items)
                                     done()
                                 end,
                             })
+                        end,
+                    },
+                    {
+                        text = _("Counts on the locked screen"),
+                        help_text = _("One line under the book cover: how many messages are new, how many need you, and how many events are left today. Only numbers, because anyone can see that screen. Wi-Fi is asked once, right after you lock the Kindle."),
+                        checked_func = on("pixel_glance"),
+                        callback = toggle("pixel_glance"),
+                    },
+                    {
+                        text_func = function()
+                            local Glance = require("pixel/glance")
+                            local m = Glance.every()
+                            if m > 0 and Glance.gaveUp() then return _("Check while locked: stopped, no Wi-Fi") end
+                            return T(_("Check while locked: %1"), glanceWords(m))
+                        end,
+                        help_text = _("Between 7 AM and 11 PM the locked Kindle can wake for a moment, look for new messages and update the line. The page doesn't open. It costs some battery: the more often, the more. It pauses below 20% and while charging."),
+                        enabled_func = function() return require("pixel/glance").canWakeItself() and on("pixel_glance")() end,
+                        sub_item_table_func = function()
+                            local Glance, items = require("pixel/glance"), {}
+                            for _i, m in ipairs(Glance.CHOICES) do
+                                table.insert(items, {
+                                    text = glanceWords(m),
+                                    radio = true,
+                                    checked_func = function() return Glance.every() == m end,
+                                    callback = function() Glance.setEvery(m) end,
+                                })
+                            end
+                            items[#items].separator = true
+                            table.insert(items, {
+                                text = _("What happened lately"),
+                                keep_menu_open = true,
+                                callback = function()
+                                    local lines = Glance.lastLines(40)
+                                    UIManager:show(require("ui/widget/textviewer"):new{
+                                        title = _("Checks while locked"),
+                                        text = lines ~= "" and lines or _("Nothing yet."),
+                                    })
+                                end,
+                            })
+                            return items
                         end,
                     },
                     {
