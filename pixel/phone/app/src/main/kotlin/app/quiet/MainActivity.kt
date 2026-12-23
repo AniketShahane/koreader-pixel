@@ -1,0 +1,63 @@
+package app.quiet
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.quiet.notify.Listener
+import app.quiet.ui.Actions
+import app.quiet.ui.QuietScreens
+
+class MainActivity : ComponentActivity() {
+    private val engine get() = (application as QuietApp).engine
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Messages and codes are on these screens: no screenshots, no preview in recent apps
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // Nor touches through something another app draws on top
+        window.setHideOverlayWindows(true)
+        enableEdgeToEdge()
+        val actions = object : Actions {
+            override fun allowListening() = open(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, Listener.name(this@MainActivity).flattenToString())
+            )
+            override fun openAppInfo() = open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            @SuppressLint("BatteryLife") // Without it Android may hold a message back for hours
+            override fun allowBackground() = open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            override fun connectGoogle(address: String, code: String) = engine.connectGoogle(address, code)
+            override fun startPairing() = engine.startPairing()
+            override fun stopPairing() = engine.stopPairing()
+            override fun setClaude(key: String?, on: Boolean, model: String) = engine.setClaude(key, on, model)
+            override fun choose(c: app.quiet.domain.Choices) = engine.choose(c)
+            override fun sendNow() = engine.changed(soon = true)
+            override fun forget() = engine.forget()
+        }
+        setContent {
+            val state by engine.state.collectAsStateWithLifecycle()
+            QuietScreens(state, actions)
+        }
+    }
+
+    private fun open(i: Intent) { runCatching { startActivity(i) } }
+
+    override fun onResume() {
+        super.onResume()
+        if (Listener.instance == null) Listener.wakeUp(this)
+        engine.publish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // A code never outlives the screen it's on
+        if (engine.state.value.pairing != null && !isChangingConfigurations) engine.stopPairing()
+    }
+}

@@ -1,0 +1,84 @@
+package app.quiet
+
+import app.quiet.core.PairCode
+import app.quiet.core.Seal
+import app.quiet.data.PairServer
+import app.quiet.data.Relay
+import app.quiet.domain.Kind
+import app.quiet.domain.Note
+import app.quiet.domain.Snapshot
+import app.quiet.domain.Verdict
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.util.Base64
+
+class SealTest {
+    private val key = Seal.bytes(32)
+    private fun note(i: Int, text: String = "Hi", at: Long = 100_000L - i) = Note("k$i", "p", "Messages", "Maya", text, at)
+    private fun show(vararg n: Note) = n.map { it to Verdict(Kind.SHOW, "") }
+
+    @Test fun `a snapshot holds sealed text only`() {
+        val s = Snapshot.of(show(note(1, "Secret plan 🎉")) + (note(2) to Verdict(Kind.COUNT, "")) + (note(3) to Verdict(Kind.DROP, "")), key, 100_000)
+        assertEquals(1, s.waiting)
+        val json = s.toJson("pk")
+        for (bad in listOf("Secret", "Maya", "Messages", "k1")) assertFalse(json.contains(bad))
+        // The same message keeps its name, but is never sealed the same way twice
+        val again = Snapshot.of(show(note(1, "Secret plan 🎉")), key, 100_000)
+        assertEquals(s.print, again.print)
+        assertNotEquals(s.needs[0].box, again.needs[0].box)
+        assertNotEquals(s.print, Snapshot.of(show(note(1, "Other")), key, 100_000).print)
+        assertNotEquals(s.print, Snapshot.of(show(note(1, "Secret plan 🎉")), Seal.bytes(32), 100_000).print)
+        // The size says nothing, up to a step
+        assertEquals(s.needs[0].box.length, Snapshot.of(show(note(1, "x")), key, 100_000).needs[0].box.length)
+    }
+
+    @Test fun `limits`() {
+        val many = Snapshot.of(show(*Array(14) { note(it, "🎉\"\\\n".repeat(400)) }), key, 100_000)
+        assertEquals(10, many.needs.size)
+        assertTrue(many.needs.all { it.box.length <= 4000 && Regex("[a-z0-9]{24}").matches(it.id) })
+        assertTrue(many.toJson("k").length < 100_000)
+        assertEquals(0, Snapshot.of(show(note(1, at = 10)), key, 100_000).needs.size) // over a day old
+        assertEquals(100_000L, Snapshot.of(show(note(1, at = 100_900)), key, 100_000).needs[0].at)
+        assertEquals("🎉🎉…", Snapshot.cut("🎉🎉🎉🎉", 3))
+    }
+
+    @Test fun `pairing over a real socket, and an example for the Kindle's test`() {
+        val feed = JSONObject().put("url", "https://script.google.com/macros/s/AKfy-c_b/exec?key=0123abcd").put("key", Seal.hex(key)).toString()
+        val code = PairCode.make(byteArrayOf(192.toByte(), 168.toByte(), 1, 23))
+        assertEquals(16, code.length)
+        assertNotEquals(code, PairCode.make(byteArrayOf(192.toByte(), 168.toByte(), 1, 23)))
+        val answer = PairCode.answer(code, feed)
+        assertFalse(answer.contains("google"))
+        var fetched = 0
+        PairServer(InetAddress.getLoopbackAddress(), answer, { fetched++ }, port = 0).use { s ->
+            val c = URL("http://127.0.0.1:${s.port}/pair").openConnection() as HttpURLConnection
+            assertEquals(answer, c.inputStream.readBytes().decodeToString())
+            assertEquals(404, (URL("http://127.0.0.1:${s.port}/").openConnection() as HttpURLConnection).responseCode)
+        }
+        assertEquals(1, fetched)
+        val m = Snapshot.of(show(note(1, "héllo 👋")), key, 100_000).needs[0]
+        System.getProperty("vector")?.let {
+            File(it).writeText(JSONObject().put("code", code).put("answer", answer).put("id", m.id).put("at", m.at).put("box", m.box).toString())
+        }
+        assertTrue(Base64.getDecoder().decode(m.box).size > 28)
+    }
+
+    @Test fun `only Google's addresses`() {
+        val ok = "https://script.google.com/macros/s/AKfy-c_b/exec"
+        assertEquals(ok, Relay.address(" here: $ok?key=1 "))
+        for (bad in listOf("http://script.google.com/macros/s/a/exec", "https://script.google.com.evil.com/macros/s/a/exec", "https://evil.com/exec", ""))
+            assertNull(bad, Relay.address(bad))
+        assertTrue(Relay.allowed("https://script.googleusercontent.com/macros/echo?x=1"))
+        for (bad in listOf("http://script.google.com/", "https://script.google.com@evil.com/", "https://evil.com/", "https://script.google.com:8443/", "", "//script.google.com/", "file:///etc/passwd"))
+            assertFalse(bad, Relay.allowed(bad))
+    }
+}

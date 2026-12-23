@@ -1,0 +1,105 @@
+package app.quiet.notify
+
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.content.res.Resources
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
+import app.quiet.QuietApp
+import app.quiet.domain.Kind
+import app.quiet.domain.Note
+
+/** Android tells this service about every notification. It keeps nothing: it reads the list when asked. */
+class Listener : NotificationListenerService() {
+    private val engine get() = (application as QuietApp).engine
+
+    override fun onListenerConnected() {
+        instance = this
+        engine.changed(soon = true)
+    }
+
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+        engine.publish()
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification, ranking: RankingMap) {
+        if (sbn.isOngoing) return // music, downloads and maps update all the time
+        val kind = note(sbn, ranking)?.let { engine.rule(it).kind }
+        when {
+            kind == Kind.SHOW || kind == Kind.ASK -> engine.changed(soon = true)
+            engine.isShown(sbn.key) -> engine.changed(soon = false)
+            // Most notifications end here, without waking anything else up
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (engine.isShown(sbn.key)) engine.changed(soon = false)
+    }
+
+    /** What's in the notification shade right now, or null if Android doesn't answer. */
+    fun notes(): List<Note>? = runCatching {
+        val ranking = currentRanking
+        activeNotifications.mapNotNull { note(it, ranking) }
+    }.getOrNull()
+
+    private fun note(sbn: StatusBarNotification, ranking: RankingMap): Note? = runCatching {
+        val n = sbn.notification
+        val rank = Ranking().takeIf { ranking.getRanking(sbn.key, it) }
+        val chat = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        val last = chat?.messages?.lastOrNull { it.person != null }
+        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val plain = (n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: n.extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+        // Everything the last person wrote in a row: "Hey" "you there?" "call me"
+        val text = if (last == null) plain else chat.messages.takeLastWhile { it.person?.name?.toString() == last.person?.name?.toString() }
+            .takeLast(5).joinToString("\n") { it.text?.toString().orEmpty() }
+        val answered = last != null && chat.messages.last().person == null // your own reply came last
+        val sms = n.category == Notification.CATEGORY_MESSAGE
+        Note(
+            key = sbn.key,
+            pkg = sbn.packageName,
+            app = appName(sbn.packageName),
+            who = (last?.person?.name?.toString() ?: title).ifBlank { appName(sbn.packageName) },
+            text = text.ifBlank { plain },
+            at = (last?.timestamp?.takeIf { it > 0 } ?: sbn.postTime) / 1000,
+            group = if (chat?.isGroupConversation == true) (chat.conversationTitle?.toString() ?: title).ifBlank { "Group" } else null,
+            person = last != null || sms,
+            category = n.category,
+            priority = rank?.channel?.isImportantConversation == true,
+            silent = (rank?.importance ?: DEFAULT) < DEFAULT,
+            background = sbn.isOngoing || answered || sbn.packageName == packageName || n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+            hidden = HIDDEN.any { plain == it || text == it },
+        )
+    }.getOrNull()
+
+    private fun appName(pkg: String) = names.getOrPut(pkg) {
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }
+            .getOrElse { pkg.substringAfterLast('.').replaceFirstChar(Char::uppercase) }
+    }
+
+    companion object {
+        private const val DEFAULT = 3 // NotificationManager.IMPORTANCE_DEFAULT
+        private val names = HashMap<String, String>()
+
+        /** What Android 15+ puts in place of a text with a login code, in the phone's language. */
+        private val HIDDEN: Set<String> by lazy {
+            val r = Resources.getSystem()
+            @Suppress("DiscouragedApi")
+            val id = r.getIdentifier("redacted_notification_message", "string", "android")
+            setOfNotNull("Sensitive notification content hidden", if (id != 0) r.getString(id) else null)
+        }
+
+        @Volatile var instance: Listener? = null
+            private set
+
+        fun name(c: Context) = ComponentName(c, Listener::class.java)
+        fun wakeUp(c: Context) = requestRebind(name(c))
+    }
+}
