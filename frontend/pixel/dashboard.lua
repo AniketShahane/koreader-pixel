@@ -743,8 +743,11 @@ function Dashboard.onWake(ui)
     end
     Dashboard.instance = dash
     UIManager:show(dash)
+    Brief.markSeen()
     Brief.refresh(function()
-        if Dashboard.instance then UIManager:setDirty(Dashboard.instance, "ui") end
+        if not Dashboard.instance then return end
+        UIManager:setDirty(Dashboard.instance, "ui")
+        Brief.markSeen()
     end)
 end
 

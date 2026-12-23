@@ -2,8 +2,9 @@
 What the dashboard shows: weather, and (once connected) messages and calendar.
 
 Battery rules:
-* Nothing here ever wakes the Kindle or turns Wi-Fi on. A fetch happens only
-  after you press power, and only if Wi-Fi comes up by itself.
+* A fetch happens after you press power, and only if Wi-Fi comes up by itself. The
+  line on the locked screen asks once more when you lock the Kindle, and wakes it on a
+  timer only if you chose that (see pixel/glance.lua).
 * The forecast is fetched at most once an hour. It covers three days, so the
   dashboard still knows the weather right now when it's offline.
 * Fetching runs in a background process, so the screen never waits for it.
@@ -121,7 +122,7 @@ function Brief.setFeed(url, key)
     f:write(url, "\n", key, "\n")
     f:close()
     Brief.feed_got = nil
-    for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
+    for _, k in ipairs{ "feed", "hidden", "done", "seen" } do cache():delSetting(k) end
     save()
     return true
 end
@@ -129,7 +130,7 @@ end
 --- Forget the phone: the address, the key, and everything it sent.
 function Brief.forgetFeed()
     os.remove(Brief.feedFile())
-    for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
+    for _, k in ipairs{ "feed", "hidden", "done", "seen" } do cache():delSetting(k) end
     save()
 end
 
@@ -363,6 +364,42 @@ function Brief.events(now, n)
     return out
 end
 
+--- How many events are left today, and all-day ones.
+function Brief.eventsToday(now)
+    local d = os.date("*t", now)
+    local midnight = os.time{ year = d.year, month = d.month, day = d.day + 1, hour = 0 }
+    local n = 0
+    for _, e in ipairs(Brief.events(now, 99)) do
+        if e.start < midnight then n = n + 1 end
+    end
+    return n
+end
+
+-- A new message from the same person can come under the same id.
+local function seenMark(m) return m.id .. "@" .. m.at end
+
+--- Everything there is now has been on the dashboard.
+function Brief.markSeen()
+    local feed = cache():readSetting("feed")
+    if not feed then return end
+    local seen = {}
+    for _, m in ipairs(feed.needs) do seen[seenMark(m)] = true end
+    if util.tableEquals(seen, cache():readSetting("seen") or {}) then return end
+    cache():saveSetting("seen", seen)
+    save()
+end
+
+--- How many messages came in since you last looked at the dashboard.
+function Brief.unseen(now)
+    if not Brief.enabled() then return 0 end -- nowhere to look at them
+    local feed, hidden = cache():readSetting("feed"), cache():readSetting("hidden") or {}
+    local seen, n = cache():readSetting("seen") or {}, 0
+    for _, m in ipairs(feed and feed.needs or {}) do
+        if now - m.at < Brief.KEEP and not (hidden[m.id] and hidden[m.id] > now) and not seen[seenMark(m)] then n = n + 1 end
+    end
+    return n
+end
+
 --- Hide a message: for good (done), or until a time (remind me).
 function Brief.hide(id, until_t)
     local now, hidden = os.time(), cache():readSetting("hidden") or {}
@@ -412,7 +449,7 @@ end
 -- Fetching
 ---------------------------------------------------------------------------
 
-local function online()
+function Brief.online()
     local NetworkMgr = require("ui/network/manager")
     local ok, on = pcall(function() return NetworkMgr:isWifiOn() and NetworkMgr:isConnected() end)
     return ok and on and true or false
@@ -514,7 +551,7 @@ end
 local on_change
 local attempt
 function attempt()
-    if Brief.busy or not online() then return end
+    if Brief.busy or not Brief.online() then return end
     local urls = Brief.due(os.time())
     if not urls then return end
     Brief.busy = true
@@ -523,6 +560,29 @@ function attempt()
         if Brief.accept(res, os.time()) and on_change then on_change() end
         -- Everything arrived: the later tries aren't needed, and one would ask again
         if not Brief.due(os.time()) then require("ui/uimanager"):unschedule(attempt) end
+    end)
+end
+
+--- Only the feed, for the locked screen. connect() may first bring Wi-Fi up, in the background
+-- process; it returns how, what it did, and a function to undo it. done({ how =, steps = }, ok)
+function Brief.fetchFeed(connect, done)
+    local feed = Brief.feedUrl()
+    if Brief.busy or not feed then return done({}, false) end
+    Brief.busy = true
+    local url = feedRequest(feed)
+    Brief.run(function()
+        local out, undo = {}, nil
+        if connect then out.how, out.steps, undo = connect() end
+        if not connect or out.how == "itself" or out.how == "helped" then
+            local ok, code, body = pcall(Secure.get, url)
+            if ok and code == 200 then out.feed = body
+            else out.feed_error = ok and tostring(code or body) or "failed" end
+        end
+        if undo then undo() end
+        return out
+    end, 60, function(res)
+        Brief.busy = false
+        done(res, Brief.accept({ feed = res.feed, feed_error = res.feed_error }, os.time()))
     end)
 end
 

@@ -8,7 +8,10 @@ that shrink and fade into blank paper near the bottom. Below, small:
     MOBY DICK                      38%
     HERMAN MELVILLE
     ███████░░░░░░░░░░░░░░░░░░░░░░
-                         PRESS POWER
+    [2 NEW]  3 NEED YOU  1 EVENT              AT 9:42
+
+The last line is there once the phone is connected (see pixel/glance.lua); until
+then it says PRESS POWER.
 
 Shows the book you're reading (or last read). Without a cover, the pixel
 whale from the mock-up stands in.
@@ -188,10 +191,31 @@ function SleepScreen:paintTo(bb, x, y)
     local muted = Blitbuffer.Color8(0x55)
     local draw = {}
 
-    local prompt = text("PRESS POWER", face(Theme.fonts.vt, P(15)), muted)
+    local Glance = require("pixel/glance")
+    local glance = Glance.enabled() and Glance.words(os.time())
+    local prompt = text(glance and glance.at or "PRESS POWER", face(Theme.fonts.vt, P(15)), muted)
     local ps = prompt:getSize()
     local py = y + H - P(22) - ps.h
     table.insert(draw, { prompt, x + W - side - ps.w, py })
+    local pill
+    if glance then
+        local big = face(Theme.fonts.vt, P(20))
+        local at = x + side
+        local function add(str, color, dx)
+            local t = text(str, big, color, W - side - ps.w - P(10) - (at + dx - x))
+            local s = t:getSize()
+            table.insert(draw, { t, at + dx, py + ps.h - s.h + P(2) })
+            return s
+        end
+        if glance.new then
+            local s = add(glance.new, Theme.paper, P(7))
+            pill = { at, py + ps.h - s.h + P(1), s.w + P(14), s.h + P(2) }
+            at = at + pill[3] + P(9)
+        end
+        local s = add(glance.rest, Theme.ink, 0)
+        py = py + ps.h - s.h - P(3) -- the same with and without the box, so nothing above it moves
+        Glance.region = Geom:new{ x = x, y = py, w = W, h = y + H - py }
+    end
 
     local bar_h = P(5)
     local bar_y = py - P(6) - bar_h
@@ -262,6 +286,7 @@ function SleepScreen:paintTo(bb, x, y)
     local fill = math.floor(inner * self.percent + 0.5)
     if self.percent > 0 and fill < P(2) then fill = P(2) end
     if fill > 0 then bb:paintRect(x + side, bar_y, fill, bar_h, Theme.ink) end
+    if pill then Paint.notchedFill(bb, pill[1], pill[2], pill[3], pill[4], Theme.ink, P(2)) end
     for _, it in ipairs(draw) do
         it[1]:paintTo(bb, it[2], it[3])
         it[1]:free()
