@@ -1,9 +1,13 @@
 package app.quiet
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
+import android.os.SystemClock
 import app.quiet.core.PairCode
 import app.quiet.core.Seal
 import app.quiet.data.Claude
@@ -15,6 +19,7 @@ import app.quiet.data.Secrets
 import app.quiet.domain.Choices
 import app.quiet.domain.Kind
 import app.quiet.domain.Note
+import app.quiet.domain.Pace
 import app.quiet.domain.Rules
 import app.quiet.domain.Snapshot
 import app.quiet.domain.Verdict
@@ -36,6 +41,7 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.IOException
 import java.net.Inet4Address
+import java.util.Collections
 
 data class Pairing(val code: String, val until: Long)
 
@@ -60,6 +66,7 @@ data class State(
 class Engine(private val app: Context) {
     private val secrets = Secrets(app)
     private val prefs = Prefs(app)
+    private val power = app.getSystemService(PowerManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val one = Mutex()
     val state = MutableStateFlow(State())
@@ -67,37 +74,52 @@ class Engine(private val app: Context) {
     @Volatile var keys: Keys = secrets.load()
         private set
     @Volatile private var choices = prefs.choices
-    @Volatile private var shown: Set<String> = emptySet()   // keys of what's on the Kindle
-    private var lastPrint: String? = null
-    private val answers = object : LinkedHashMap<String, Boolean>() { // Claude's, by message
+    @Volatile private var shown: Map<String, String>? = null // what's on the Kindle; null: nobody knows
+    private val answers = Collections.synchronizedMap(object : LinkedHashMap<String, Boolean>() { // Claude's, by message
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Boolean>) = size > 200
-    }
+    })
 
     init { publish() }
 
     private fun now() = System.currentTimeMillis() / 1000
 
     fun rule(n: Note) = Rules.sort(n, choices)
-    fun isShown(key: String) = key in shown
+    fun isShown(key: String) = shown?.containsKey(key) == true
 
     // ------------------------------------------------------------ sending
 
     private var job: Job? = null
     private var due = 0L
+    private var screen: BroadcastReceiver? = null // only there while something waits for the screen to go off
 
-    /** Something changed. Important news goes out in seconds; tidying up can wait half a minute. */
-    @Synchronized fun changed(soon: Boolean) {
-        val at = System.currentTimeMillis() + if (soon) 4_000 else 30_000
+    /** The listener is there: after a restart nobody knows what the Kindle has. */
+    fun start() {
+        if (keys.connected && !prefs.beat) {
+            SyncWorker.heartbeat(app)
+            prefs.beat = true
+        }
+        plan(Pace.BURST)
+    }
+
+    /** Something changed: a message for you ([news]), or one that's gone. See [Pace]. */
+    fun changed(news: Boolean) = plan(Pace.wait(news, power.isInteractive))
+
+    /** You asked for it. */
+    fun sendNow() = plan(0)
+
+    @Synchronized private fun plan(wait: Long) {
+        val at = SystemClock.elapsedRealtime() + wait
         if (job?.isActive == true && due <= at) return
         job?.cancel()
         due = at
-        // Keep the phone awake just long enough to send
-        val lock = if (soon && keys.connected) app.getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quiet:send").apply { acquire(45_000) } else null
+        val dark = wait <= Pace.BURST
+        if (!dark) watchScreen() else unwatchScreen()
+        // Keep the phone awake just long enough to send. With the screen on it's awake anyway.
+        val lock = if (dark && keys.connected) power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quiet:send").apply { acquire(45_000) } else null
         job = scope.launch {
             try {
-                delay(at - System.currentTimeMillis())
-                synchronized(this@Engine) { job = null } // a change from here on starts a new round
+                delay(wait)
+                synchronized(this@Engine) { job = null; unwatchScreen() } // a change from here on starts a new round
                 sync()
             } finally {
                 lock?.let { if (it.isHeld) it.release() }
@@ -105,21 +127,32 @@ class Engine(private val app: Context) {
         }
     }
 
-    /** Send what's important now, if that changed. False means: try again later. */
-    suspend fun sync(force: Boolean = false): Boolean = one.withLock {
+    private fun watchScreen() {
+        if (screen != null) return
+        screen = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) = plan(0) // the phone was put away
+        }.also { app.registerReceiver(it, IntentFilter(Intent.ACTION_SCREEN_OFF)) }
+    }
+
+    private fun unwatchScreen() {
+        screen?.let(app::unregisterReceiver)
+        screen = null
+    }
+
+    /** Send what's important now, if that changed or if a [report] is due. False means: try again later. */
+    suspend fun sync(report: Boolean = false): Boolean = one.withLock {
         // Without a list from Android, sending would wipe the Kindle's
         val notes = Listener.instance?.notes() ?: return@withLock false
         val sorted = notes.map { it to verdict(it) }
         state.update { it.copy(sorted = sorted.sortedByDescending { p -> p.first.at }) }
         val k = keys
         if (!k.connected) return@withLock true
-        val snap = Snapshot.of(sorted, Seal.unhex(k.seal), now())
-        if (!force && snap.print == lastPrint) return@withLock true
+        val print = Snapshot.shown(sorted, now()).associate { it.key to Snapshot.mark(it) }
+        if (print == shown && !(report && Pace.mustReport(state.value.sentAt, now()))) return@withLock true
         try {
-            val r = Relay.post(k.address, snap.toJson(k.phone))
+            val r = Relay.post(k.address, Snapshot.of(sorted, Seal.unhex(k.seal), now()).toJson(k.phone))
             if (r.optBoolean("ok")) {
-                lastPrint = snap.print
-                shown = Snapshot.shown(sorted, now()).mapTo(HashSet()) { it.key }
+                shown = print
                 state.update { it.copy(sentAt = now(), problem = null) }
             } else {
                 state.update { it.copy(problem = "Google no longer knows this phone. Connect it again in Setup.") }
@@ -132,12 +165,24 @@ class Engine(private val app: Context) {
         }
     }
 
+    private fun mayAsk(n: Note) = prefs.claudeOn && keys.claude.isNotEmpty() && Rules.mayAskClaude(n)
+    private fun id(n: Note) = "${n.key}|${n.text.hashCode()}"
+
+    /** Could this end up on the Kindle? */
+    fun mayShow(n: Note): Boolean {
+        val v = rule(n)
+        return v.kind == Kind.SHOW || v.kind == Kind.ASK && (mayAsk(n) || Rules.withoutClaude(n, v).kind == Kind.SHOW)
+    }
+
+    /** Already on the Kindle, or already decided that it can wait. Apps repeat themselves a lot. */
+    fun knows(n: Note) = shown?.get(n.key) == Snapshot.mark(n) || n.key !in shown.orEmpty() && rule(n).kind == Kind.ASK && answers[id(n)] == false
+
     private fun verdict(n: Note): Verdict {
         val v = rule(n)
         if (v.kind != Kind.ASK) return v
         val fallback = Rules.withoutClaude(n, v)
-        if (!prefs.claudeOn || keys.claude.isEmpty() || !Rules.mayAskClaude(n)) return fallback
-        val id = "${n.key}|${n.text.hashCode()}"
+        if (!mayAsk(n)) return fallback
+        val id = id(n)
         val yes = answers[id] ?: run {
             if (!prefs.mayAsk(now() / 86_400)) return fallback
             runCatching { Claude(keys.claude, prefs.model).use { it.needsYou(n) } }.getOrNull()?.also { answers[id] = it }
@@ -154,7 +199,7 @@ class Engine(private val app: Context) {
             val known = s.sorted.associate { (n, v) -> n to v }
             s.copy(
                 listening = Listener.instance != null,
-                unlimited = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName),
+                unlimited = power.isIgnoringBatteryOptimizations(app.packageName),
                 google = keys.connected, kindle = keys.connected && prefs.kindle,
                 claudeKey = keys.claude.isNotEmpty(), claudeOn = prefs.claudeOn, model = prefs.model,
                 choices = choices,
@@ -168,7 +213,7 @@ class Engine(private val app: Context) {
         choices = c
         prefs.choices = c
         publish()
-        changed(soon = true)
+        sendNow()
     }
 
     // ------------------------------------------------------------ connecting
@@ -192,10 +237,11 @@ class Engine(private val app: Context) {
                         secrets.save(k)
                         keys = k
                         prefs.kindle = false // it needs the new key too
-                        lastPrint = null
+                        shown = null
                     }
                     SyncWorker.heartbeat(app)
-                    changed(soon = true)
+                    prefs.beat = true
+                    sendNow()
                     null
                 } else if (r.optString("error") == "code") "Wrong code. After five tries you need a new one."
                 else "That code has expired. Run pair in the script for a new one."
@@ -284,7 +330,7 @@ class Engine(private val app: Context) {
             }
             state.update { it.copy(busy = false, problem = problem) }
             publish()
-            changed(soon = false)
+            sendNow()
         }
     }
 
@@ -306,8 +352,7 @@ class Engine(private val app: Context) {
                 prefs.forget()
                 keys = Keys()
                 choices = Choices()
-                shown = emptySet()
-                lastPrint = null
+                shown = null
                 answers.clear()
                 state.value = State()
             }

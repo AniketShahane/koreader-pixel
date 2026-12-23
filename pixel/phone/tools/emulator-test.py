@@ -40,12 +40,14 @@ def tap(text, scroll=True):
     time.sleep(2)
 
 
-def expect(text, wait=30):
+def expect(text, wait=30, last=True):
     for _ in range(wait // 3):
         if text.lower() in words().lower():
             print("ok:", text)
-            return
+            return True
         time.sleep(3)
+    if not last:
+        return False
     raise SystemExit(f"expected '{text}', got: {words()}\n{adb('logcat', '-d', '-t', '200', 'AndroidRuntime:E', '*:S')}")
 
 
@@ -72,17 +74,32 @@ expect("stays on this phone")
 if "482913" in words():
     raise SystemExit("the login code is on the screen")
 print("ok: the login code is nowhere")
+# Battery: once it's sorted, nothing of ours may keep the phone awake
+time.sleep(5)
+if "quiet:send" in adb("shell", "dumpsys", "power").split("Wake Locks:")[-1].split("Suspend Blockers:")[0]:
+    raise SystemExit("still keeping the phone awake")
+print("ok: the phone may sleep")
+# Silent notifications (music, downloads, maps) must not even reach the app: only 1, conversations, and 2, alerting
+policy = adb("shell", "su 0 abx2xml /data/system/notification_policy.xml - || su 0 cat /data/system/notification_policy.xml", check=False)
+types = re.search(r'app\.quiet/[^>]*>\s*<allowed[^>]*types="(\d+)"', policy)
+if not types or types[1] != "3":
+    raise SystemExit("silent notifications reach the app: " + str(re.findall(r"<[^>]*app\.quiet[^>]*>[^>]*>", policy)))
+print("ok: silent notifications don't reach the app")
 tap("Setup", scroll=False)
 # The key store, the shrunk SDK and TLS, all the way to a real "no" from Anthropic
-tap("Anthropic API key")
-adb("shell", "input", "text", "sk-ant-not-a-real-key")
-if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-time.sleep(2)
-tap("Save key")
-adb("shell", "input", "swipe", "500", "700", "500", "2000", "100")
-adb("shell", "input", "swipe", "500", "700", "500", "2000", "100")
-expect("didn't accept that key", 60)
+for attempt in range(3):  # letters typed through adb can get lost while the keyboard slides in
+    tap("Anthropic API key")
+    adb("shell", "input", "text", "sk-ant-not-a-real-key")
+    if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(2)
+    before = words()
+    tap("Save key")
+    adb("shell", "input", "swipe", "500", "700", "500", "2000", "100")
+    adb("shell", "input", "swipe", "500", "700", "500", "2000", "100")
+    if expect("didn't accept that key", 30, last=attempt == 2):
+        break
+    print("no answer about the key. Before the tap:", before, "\nNow:", words())
 log = adb("logcat", "-d")
 for secret in ("482913", "sk-ant-not", "out for delivery"):
     mine = [l for l in log.splitlines() if secret in l and "app.quiet" in l]

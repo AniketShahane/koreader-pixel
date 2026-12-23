@@ -13,6 +13,7 @@ class Prefs(context: Context) {
         set(c) = p.edit { putStringSet("stars", c.stars); putStringSet("always", c.always); putStringSet("never", c.never) }
 
     var kindle by flag("kindle")       // the Kindle has picked up its code
+    var beat by flag("beat_2")         // the twice-a-day report is planned the current way
     var claudeOn by flag("claude_on")
     var model: String
         get() = if (p.getString("model", null) == Claude.HAIKU) Claude.HAIKU else Claude.SONNET

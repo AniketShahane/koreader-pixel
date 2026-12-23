@@ -10,7 +10,6 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import app.quiet.QuietApp
-import app.quiet.domain.Kind
 import app.quiet.domain.Note
 
 /** Android tells this service about every notification. It keeps nothing: it reads the list when asked. */
@@ -19,7 +18,7 @@ class Listener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        engine.changed(soon = true)
+        engine.start()
     }
 
     override fun onListenerDisconnected() {
@@ -34,16 +33,16 @@ class Listener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, ranking: RankingMap) {
         if (sbn.isOngoing) return // music, downloads and maps update all the time
-        val kind = note(sbn, ranking)?.let { engine.rule(it).kind }
+        val note = note(sbn, ranking)
         when {
-            kind == Kind.SHOW || kind == Kind.ASK -> engine.changed(soon = true)
-            engine.isShown(sbn.key) -> engine.changed(soon = false)
+            note != null && engine.mayShow(note) -> if (!engine.knows(note)) engine.changed(news = true)
+            engine.isShown(sbn.key) -> engine.changed(news = false)
             // Most notifications end here, without waking anything else up
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (engine.isShown(sbn.key)) engine.changed(soon = false)
+        if (engine.isShown(sbn.key)) engine.changed(news = false)
     }
 
     /** What's in the notification shade right now, or null if Android doesn't answer. */

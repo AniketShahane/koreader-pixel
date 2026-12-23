@@ -33,10 +33,10 @@ class SealTest {
         for (bad in listOf("Secret", "Maya", "Messages", "k1")) assertFalse(json.contains(bad))
         // The same message keeps its name, but is never sealed the same way twice
         val again = Snapshot.of(show(note(1, "Secret plan 🎉")), key, 100_000)
-        assertEquals(s.print, again.print)
+        assertEquals(s.needs[0].id, again.needs[0].id)
         assertNotEquals(s.needs[0].box, again.needs[0].box)
-        assertNotEquals(s.print, Snapshot.of(show(note(1, "Other")), key, 100_000).print)
-        assertNotEquals(s.print, Snapshot.of(show(note(1, "Secret plan 🎉")), Seal.bytes(32), 100_000).print)
+        assertNotEquals(s.needs[0].id, Snapshot.of(show(note(1, "Other")), key, 100_000).needs[0].id)
+        assertNotEquals(s.needs[0].id, Snapshot.of(show(note(1, "Secret plan 🎉")), Seal.bytes(32), 100_000).needs[0].id)
         // The size says nothing, up to a step
         assertEquals(s.needs[0].box.length, Snapshot.of(show(note(1, "x")), key, 100_000).needs[0].box.length)
     }

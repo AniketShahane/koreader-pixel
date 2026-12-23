@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
             override fun stopPairing(connected: Boolean) = engine.stopPairing(connected)
             override fun setClaude(key: String?, on: Boolean, model: String) = engine.setClaude(key, on, model)
             override fun choose(c: app.quiet.domain.Choices) = engine.choose(c)
-            override fun sendNow() = engine.changed(soon = true)
+            override fun sendNow() = engine.sendNow()
             override fun forget() = engine.forget()
         }
         setContent {
