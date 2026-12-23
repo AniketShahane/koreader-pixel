@@ -28,7 +28,18 @@ data class Choices(
     val stars: Set<String> = emptySet(),
     val always: Set<String> = emptySet(),
     val never: Set<String> = emptySet(),
-)
+    val waits: Set<String> = emptySet(), // people who can wait
+) {
+    fun isStar(who: String) = stars.has(who)
+    fun canWait(who: String) = waits.has(who)
+    fun star(who: String, on: Boolean) = copy(stars = stars.with(who, on), waits = if (on) waits.with(who, false) else waits)
+    fun wait(who: String, on: Boolean) = copy(waits = waits.with(who, on), stars = if (on) stars.with(who, false) else stars)
+    fun always(pkg: String, on: Boolean) = copy(always = if (on) always + pkg else always - pkg, never = never - pkg)
+    fun never(pkg: String, on: Boolean) = copy(never = if (on) never + pkg else never - pkg, always = always - pkg)
+
+    private fun Set<String>.has(who: String) = any { it.equals(who.trim(), ignoreCase = true) }
+    private fun Set<String>.with(who: String, on: Boolean) = filterNot { it.equals(who.trim(), ignoreCase = true) }.toSet() + if (on) setOf(who.trim()) else emptySet()
+}
 
 object Rules {
     const val CODE = "May hold a login code: stays on this phone"
@@ -89,7 +100,8 @@ object Rules {
         if (n.hidden || n.code()) return Verdict(Kind.DROP, CODE)
         if (n.background || n.category in BACKGROUND || n.who.isBlank()) return Verdict(Kind.DROP, "Not a message")
         if (n.pkg in c.never) return count("You turned this app off")
-        if (c.stars.any { it.equals(n.who.trim(), ignoreCase = true) }) return show("A person you chose")
+        if (n.person && c.canWait(n.who)) return count("A person you let wait")
+        if (c.isStar(n.who)) return show("A person you chose")
         if (n.priority) return show("Priority conversation")
         if (n.pkg in c.always) return show("You always want this app")
         if (n.category == "missed_call") return show("Missed call")

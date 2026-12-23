@@ -4,16 +4,17 @@ import android.content.Context
 import androidx.core.content.edit
 import app.quiet.domain.Choices
 
-/** Your choices. No message, and nothing about one, is ever written here. */
+/** Your choices. No message, and nothing about one, is ever written here: see [Journal] for the log. */
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("quiet", Context.MODE_PRIVATE)
 
     var choices: Choices
-        get() = Choices(set("stars"), set("always"), set("never"))
-        set(c) = p.edit { putStringSet("stars", c.stars); putStringSet("always", c.always); putStringSet("never", c.never) }
+        get() = Choices(set("stars"), set("always"), set("never"), set("waits"))
+        set(c) = p.edit { putStringSet("stars", c.stars); putStringSet("always", c.always); putStringSet("never", c.never); putStringSet("waits", c.waits) }
 
     var kindle by flag("kindle")       // the Kindle has picked up its code
     var beat by flag("beat_2")         // the twice-a-day report is planned the current way
+    var logOff by flag("log_off")
     var claudeOn by flag("claude_on")
     var model: String
         get() = if (p.getString("model", null) == Claude.HAIKU) Claude.HAIKU else Claude.SONNET

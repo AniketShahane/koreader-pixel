@@ -86,6 +86,26 @@ types = re.search(r'app\.quiet/[^>]*>\s*<allowed[^>]*types="(\d+)"', policy)
 if not types or types[1] != "3":
     raise SystemExit("silent notifications reach the app: " + str(re.findall(r"<[^>]*app\.quiet[^>]*>[^>]*>", policy)))
 print("ok: silent notifications don't reach the app")
+# The log, behind the phone's lock when it has one
+adb("shell", "locksettings", "set-pin", "2580")
+tap("Open the log")
+time.sleep(2)
+if "Delete and stop" in words() or "Waited" in words():
+    raise SystemExit("the log opens without the PIN: " + words())
+print("ok: the log asks for the PIN")
+adb("shell", "input", "text", "2580")
+adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+time.sleep(4)
+expect("stays on this phone")
+expect("Parcel")
+if "482913" in words() or "Login" in words():
+    raise SystemExit("the login code is in the log: " + words())
+adb("shell", "locksettings", "clear", "--old", "2580")
+disk = adb("shell", "su 0 sh -c 'cat /data/data/app.quiet/no_backup/log/* | tr -cd \"[:print:]\"'")
+if len(disk) < 100 or any(w in disk for w in ("Parcel", "package", "482913", "Shop")):
+    raise SystemExit("the log isn't locked on disk: " + disk[:300])
+print("ok: the log is there, and unreadable on disk")
+tap("Close")
 tap("Setup", scroll=False)
 # The key store, the shrunk SDK and TLS, all the way to a real "no" from Anthropic
 for attempt in range(3):  # letters typed through adb can get lost while the keyboard slides in
@@ -166,3 +186,12 @@ time.sleep(2)
 adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")  # the list is read when you open the app
 expect("Florist")
 print("ok: still gets notifications after the update")
+tap("Open the log")
+expect("Florist")
+for _ in range(4):
+    if "Parcel" in words():
+        break
+    adb("shell", "input", "swipe", "500", "1500", "500", "700", "300")
+else:
+    raise SystemExit("the update lost the log: " + words())
+print("ok: the log is still there after the update")

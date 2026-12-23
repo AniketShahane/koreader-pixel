@@ -16,11 +16,24 @@ on the phone and is only counted.
 
 **Sorting** lists what came in with the reason, and lets you change it.
 
+## The log
+
+**Sorting > Open the log** shows the last 14 days: what came in, whether it was shown or had to wait, why, and
+whether it reached the Kindle. Mark what was wrong. After three times it offers the choice that helps, such as
+letting an app wait. **Copy summary** gives app names, reasons and counts to tune the rules with, no people or messages.
+
+- It stays on the phone, encrypted with a key that only the phone's security chip can unlock, and out of backups.
+  Opening it takes your fingerprint or PIN.
+- Of a possible login code only the app's name is kept. Silent and ongoing notifications aren't logged.
+- It keeps the first 200 characters, also of messages that are deleted later in the chat app itself.
+- **Delete and stop the log** removes it, and the key with it.
+- It's written along with a send, or at most once an hour, so it never wakes the phone.
+
 ## What keeps it private
 
 | Where | What it can see |
 |---|---|
-| Phone | Everything, in memory only. No message is ever saved or logged |
+| Phone | Everything. Kept for 14 days in the log, locked (see below); otherwise in memory only |
 | Google script | Sealed text, a random name per message, its time, and how many others wait |
 | Home Wi-Fi, while pairing | Sealed noise |
 | Kindle | The messages shown. After a day they are hidden, and deleted the next time it wakes or sleeps |

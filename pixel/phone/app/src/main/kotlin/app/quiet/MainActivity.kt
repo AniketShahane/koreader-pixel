@@ -1,8 +1,14 @@
 package app.quiet
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
@@ -44,6 +50,11 @@ class MainActivity : ComponentActivity() {
             override fun choose(c: app.quiet.domain.Choices) = engine.choose(c)
             override fun sendNow() = engine.sendNow()
             override fun forget() = engine.forget()
+            override fun openLog() = prove { engine.openLog() }
+            override fun closeLog() = engine.closeLog()
+            override fun markWrong(id: String, yes: Boolean) = engine.markWrong(id, yes)
+            override fun keepLog(on: Boolean) = engine.keepLog(on)
+            override fun copy(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Quiet", text))
             override fun lookForUpdate() = engine.updater.look(asked = true)
             override fun update() = engine.updater.install()
             override fun allowUpdates() = open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
@@ -53,6 +64,16 @@ class MainActivity : ComponentActivity() {
             val state by engine.state.collectAsStateWithLifecycle()
             QuietScreens(state, actions)
         }
+    }
+
+    /** The log holds two weeks of messages, so a phone that's lying around unlocked isn't enough to read it. */
+    private fun prove(then: () -> Unit) {
+        if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) return then() // no lock to ask for
+        BiometricPrompt.Builder(this).setTitle("Open Quiet's log")
+            .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL).build()
+            .authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) = then()
+            })
     }
 
     private fun open(i: Intent) { runCatching { startActivity(i) } }
@@ -66,7 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // A code never outlives the screen it's on
-        if (!isChangingConfigurations) engine.stopPairing()
+        // Neither a code nor the log outlives the screen it's on
+        if (!isChangingConfigurations) { engine.stopPairing(); engine.closeLog() }
     }
 }

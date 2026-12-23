@@ -27,6 +27,15 @@ object Seal {
         return Base64.getEncoder().encodeToString(nonce + cipher.doFinal(text.toByteArray()))
     }
 
+    /** Fails if anything was changed. */
+    fun open(key: ByteArray, sealed: String, about: String): String {
+        val raw = Base64.getDecoder().decode(sealed)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, raw, 0, 12))
+        cipher.updateAAD(about.toByteArray())
+        return cipher.doFinal(raw, 12, raw.size - 12).decodeToString()
+    }
+
     /** A name for a message that says nothing about it, but stays the same. */
     fun name(key: ByteArray, what: String): String {
         val mac = Mac.getInstance("HmacSHA256")
