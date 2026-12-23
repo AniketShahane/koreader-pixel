@@ -1,5 +1,5 @@
 --[[--
-Checks for updates on the specified nightly build server.
+Checks for new Pixel builds, and downloads and installs them.
 ]]
 
 local BD = require("ui/bidi")
@@ -22,28 +22,17 @@ local T = ffiUtil.template
 
 local ota_dir = DataStorage:getDataDir() .. "/ota/"
 
+-- Pixel: updates only ever come from this fork's own builds, which
+-- .github/workflows/pixel-ota.yml publishes on every push to `pixel`.
+-- The official KOReader servers are gone on purpose: updating from them would
+-- replace Pixel with stock KOReader. Any "ota_server" or "ota_channel" saved by
+-- an older install is ignored for the same reason.
 local OTAManager = {
-    -- NOTE: Each URL *MUST* end with a /
-    ota_servers = {
-        "http://ota.koreader.rocks/",
-        "https://github.com/koreader/koreader/releases/download/ota/",
-        "http://koreader-fr.ak-team.com/",
-        "http://koreader-pl.ak-team.com/",
-        "http://koreader-na.ak-team.com/",
-        "http://koreader.ak-team.com/",
-    },
-    ota_channels = {
-        "stable",
-        "nightly",
-    },
-    kotasync_template = "koreader-%s-latest-%s.kotasync",
+    -- NOTE: The URL *MUST* end with a /
+    ota_server = "https://github.com/AniketShahane/koreader-pixel/releases/download/ota/",
+    kotasync_template = "koreader-pixel-%s-latest.kotasync",
     kotasync_update_package = ota_dir .. "update.tar.xz",
-    link_template = "koreader-%s-latest-%s",
-}
-
-local ota_channels = {
-    stable = _("Stable"),
-    nightly = _("Development (nightly build)"),
+    link_template = "koreader-pixel-%s-latest",
 }
 
 function OTAManager:getOTAType()
@@ -53,21 +42,7 @@ function OTAManager:getOTAType()
 end
 
 function OTAManager:getOTAServer()
-    return G_reader_settings:readSetting("ota_server") or self.ota_servers[1]
-end
-
-function OTAManager:setOTAServer(server)
-    logger.dbg("Set OTA server:", server)
-    G_reader_settings:saveSetting("ota_server", server)
-end
-
-function OTAManager:getOTAChannel()
-    return G_reader_settings:readSetting("ota_channel") or self.ota_channels[1]
-end
-
-function OTAManager:setOTAChannel(channel)
-    logger.dbg("Set OTA channel:", channel)
-    G_reader_settings:saveSetting("ota_channel", channel)
+    return self.ota_server
 end
 
 function OTAManager:getOTAUnpackDir()
@@ -77,11 +52,10 @@ end
 function OTAManager:getFilename(kind)
     if type(kind) ~= "string" then return end
     local model = Device:otaModel()
-    local channel = self:getOTAChannel()
     if kind == "kotasync" then
-        return self.kotasync_template:format(model, channel)
+        return self.kotasync_template:format(model)
     elseif kind == "link" then
-        return self.link_template:format(model, channel)
+        return self.link_template:format(model)
     end
 end
 
@@ -139,21 +113,18 @@ function OTAManager:checkUpdate()
             update_info:close()
         end
     end
-    local local_ok, local_version = pcall(function()
-        local rev = Version:getCurrentRevision()
-        if rev then return Version:getNormalizedVersion(rev) end
-    end)
-    local ota_ok, ota_version = pcall(function()
-        return Version:getNormalizedVersion(ota_package)
-    end)
-    -- return ota package version if package on OTA server has version
-    -- larger than the local package version
-    if local_ok and ota_ok and ota_version and local_version and
-        ota_version ~= local_version then
-        return ota_version, local_version, link, ota_package
-    elseif ota_version and ota_version == local_version then
+    -- The KOReader version is the same in every Pixel build, so compare the
+    -- Pixel build stamps instead. Installs from before builds were stamped
+    -- count as older than any published build.
+    local ota_version = Version:parsePixelBuild(ota_package)
+    if not ota_version then
+        return nil, "no build number in " .. tostring(ota_package)
+    end
+    local local_version = Version:getPixelBuild() or 0
+    if ota_version == local_version then
         return 0
     end
+    return ota_version, local_version, link, ota_package
 end
 
 local co_confirm = function(text, ok_text, cancel_text)
@@ -212,7 +183,7 @@ function OTAManager:fetchAndProcessUpdate()
 
     if ota_version == 0 then
         UIManager:show(InfoMessage:new{
-            text = _("KOReader is up to date."),
+            text = _("Pixel is up to date."),
         })
         return
     elseif ota_version == -1 then
@@ -228,14 +199,16 @@ function OTAManager:fetchAndProcessUpdate()
     elseif not ota_version then
         logger.warn("OTA check failed:", local_version)
         UIManager:show(InfoMessage:new{
-            text = _("Unable to contact OTA server. Try again later, or try another mirror."),
+            text = _("Unable to contact OTA server. Try again later."),
         })
         return
     end
 
+    local local_text = Version:formatPixelBuild(local_version)
+    local ota_text = Version:formatPixelBuild(ota_version)
     local update_message = T(_("Do you want to update?\nInstalled version: %1\nAvailable version: %2"),
-                             BD.ltr(local_version),
-                             BD.ltr(ota_version))
+                             BD.ltr(local_text),
+                             BD.ltr(ota_text))
     local update_ok_text = C_("Application update | Button", "Update")
     if ota_version < local_version then
         -- Android cannot downgrade APKs. The user needs to uninstall current app first.
@@ -243,8 +216,8 @@ function OTAManager:fetchAndProcessUpdate()
         if Device:isAndroid() then
             UIManager:show(ConfirmBox:new{
                 text = T(_("The currently installed version is newer than the available version.\nYou'll need to uninstall the app before installing a previous version.\nDownload anyway?\n\nInstalled version: %1\nAvailable version: %2"),
-                    BD.ltr(local_version),
-                    BD.ltr(ota_version)),
+                    BD.ltr(local_text),
+                    BD.ltr(ota_text)),
                 ok_text = _("Download"),
                 ok_callback = function()
                     Device:openLink(link)
@@ -253,8 +226,8 @@ function OTAManager:fetchAndProcessUpdate()
             return
         end
         update_message =  T(_("The currently installed version is newer than the available version.\nWould you still like to continue and downgrade?\nInstalled version: %1\nAvailable version: %2"),
-                            BD.ltr(local_version),
-                            BD.ltr(ota_version))
+                            BD.ltr(local_text),
+                            BD.ltr(ota_text))
         update_ok_text = _("Downgrade")
     end
 
@@ -395,32 +368,6 @@ function OTAManager:_fetchUpdate()
     return ok, err
 end
 
-function OTAManager:genServerList()
-    local servers = {}
-    for _, server in ipairs(self.ota_servers) do
-        local server_item = {
-            text = server,
-            checked_func = function() return self:getOTAServer() == server end,
-            callback = function() self:setOTAServer(server) end
-        }
-        table.insert(servers, server_item)
-    end
-    return servers
-end
-
-function OTAManager:genChannelList()
-    local channels = {}
-    for _, channel in ipairs(self.ota_channels) do
-        local channel_item = {
-            text = ota_channels[channel],
-            checked_func = function() return self:getOTAChannel() == channel end,
-            callback = function() self:setOTAChannel(channel) end
-        }
-        table.insert(channels, channel_item)
-    end
-    return channels
-end
-
 function OTAManager:getOTAMenuTable()
     return {
         text = C_("Application update | Menu", "Update"),
@@ -435,17 +382,10 @@ function OTAManager:getOTAMenuTable()
                 end
             },
             {
-                text = _("Settings"),
-                sub_item_table = {
-                    {
-                        text = _("Update server"),
-                        sub_item_table = self:genServerList()
-                    },
-                    {
-                        text = _("Update channel"),
-                        sub_item_table = self:genChannelList()
-                    },
-                }
+                text_func = function()
+                    return T(_("Installed build: %1"), BD.ltr(Version:formatPixelBuild(Version:getPixelBuild())))
+                end,
+                enabled = false,
             },
         }
     }

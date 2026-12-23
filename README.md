@@ -128,6 +128,16 @@ In short:
    (for example WordNet, for English).
 7. Add **DRM-free** books (EPUB etc.) to `documents`. Books bought from Amazon are locked and won't open.
 
+### Updating over Wi-Fi
+
+On the Kindle: **☰ menu > Update > Check for updates**. It only looks when you
+tap it, downloads just the files that changed, checks them, and asks before
+installing. Books, settings and your Claude key stay as they are.
+
+Every push to `pixel` builds and publishes an update
+(`.github/workflows/pixel-ota.yml`). Builds from before this feature need one
+last install by cable.
+
 ## Explain and Claude
 
 - Each new word is one request to the Claude API: Claude Sonnet 5.5 by default,
