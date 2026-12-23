@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import app.quiet.domain.Choices
+import app.quiet.domain.Entry
 import app.quiet.domain.Kind
 import app.quiet.domain.Note
 import app.quiet.domain.Rules
@@ -61,6 +62,34 @@ class ScreensTest {
     @Test fun pairing() = show("7-pairing", ready.copy(kindle = false, pairing = Pairing("04BG2S0V5QJH1P15", now + 288)), 2) { see("Cancel") }
     @Test fun claude() = show("8-claude", ready.copy(claudeKey = true, claudeOn = true, problem = "Couldn't reach Google. Trying again when there's network."), 2) { see("Disconnect everything") }
     @Test @Config(qualifiers = "w360dp-h700dp") fun small() = show("9-small", ready, 0)
+
+    @Test fun update() {
+        var tapped = false
+        show("10-update", ready.copy(version = "1.19", update = 20, mayUpdate = true), 0, object : Actions { override fun update() { tapped = true } })
+        rule.onNode(hasText("UPDATE NOW")).performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(true, tapped)
+    }
+    @Test fun firstUpdate() = show("12-first-update", ready.copy(version = "1.19", update = 20), 0)
+    @Test fun version() = show("11-version", ready.copy(version = "1.19"), 2) { see("Disconnect everything") }
+
+    @Test fun log() {
+        fun e(i: Int, who: String, app: String, text: String, min: Int, kind: Kind, why: String, sent: Boolean = false, wrong: Boolean = false, person: Boolean = false) =
+            Entry("e$i", now - min * 60, "com.x", app, who, text, person, kind, why, sent, wrong)
+        val log = listOf(
+            e(1, "Maya", "Messages", "Can you call me before 11? It's the flat. The agent wants an answer today.", 12, Kind.SHOW, "Sounds urgent", sent = true, person = true),
+            e(2, "Sam", "WhatsApp", "did you see the game", 40, Kind.SHOW, "Message to you", wrong = true, person = true),
+            e(3, "", "Bank", "", 55, Kind.DROP, Rules.CODE),
+            e(4, "Deals", "Shop", "40% off everything", 95, Kind.COUNT, "Promotion"),
+            e(5, "Sam", "WhatsApp", "lunch was great", 1500, Kind.SHOW, "Message to you", sent = true, wrong = true, person = true),
+            e(6, "Sam", "WhatsApp", "new song is out", 1600, Kind.SHOW, "Message to you", wrong = true, person = true),
+        )
+        var marked = ""
+        show("13-log", ready.copy(log = log), 1, object : Actions { override fun markWrong(id: String, yes: Boolean) { marked = "$id $yes" } }) { see("40% off").performClick() }
+        see("Wrong: it should have been shown").performClick()
+        rule.waitForIdle()
+        assertEquals("e4 true", marked)
+    }
 
     @Test fun google() {
         var got = ""

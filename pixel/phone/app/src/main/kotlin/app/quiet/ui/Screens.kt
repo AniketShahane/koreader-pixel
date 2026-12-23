@@ -46,11 +46,18 @@ import app.quiet.core.PairCode
 import app.quiet.data.Claude
 import app.quiet.data.Prefs
 import app.quiet.domain.Choices
+import app.quiet.domain.Diary
+import app.quiet.domain.Entry
 import app.quiet.domain.Kind
 import app.quiet.domain.Note
 import app.quiet.domain.Rules
 import app.quiet.domain.Snapshot
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 
 interface Actions {
     fun allowListening() {}
@@ -63,6 +70,15 @@ interface Actions {
     fun choose(c: Choices) {}
     fun sendNow() {}
     fun forget() {}
+    fun openLog() {}
+    fun closeLog() {}
+    fun markWrong(id: String, yes: Boolean) {}
+    fun keepLog(on: Boolean) {}
+    fun copy(text: String) {}
+    fun lookForUpdate() {}
+    fun update() {}
+    fun allowUpdates() {}
+    fun updateByHand(version: Int) {}
 }
 
 private val State.ready get() = listening && google && kindle
@@ -79,9 +95,10 @@ fun QuietScreens(state: State, actions: Actions, first: Int? = null, clock: () -
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 state.problem?.let { Problem(it) }
+                state.update?.let { Update(it, state, actions) }
                 when (tab) {
                     0 -> Now(state, actions, clock()) { tab = 2 }
-                    1 -> Sorting(state, actions)
+                    1 -> if (state.log != null) Log(state, state.log, actions, clock()) else Sorting(state, actions)
                     else -> Setup(state, actions, clock)
                 }
             }
@@ -122,6 +139,20 @@ private fun ago(s: Long) = when {
 
 @Composable
 private fun Problem(text: String) = Box(Modifier.fillMaxWidth().clip(Notched()).background(c.ink).padding(16.dp)) { Body(text, color = c.paper) }
+
+@Composable
+private fun Update(version: Int, state: State, actions: Actions) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+    Title("Quiet 1.$version is here")
+    if (state.byHand) Button("Download in browser") { actions.updateByHand(version) }
+    else if (!state.mayUpdate) {
+        Body("Once only: Android wants your OK before Quiet can update itself. It uses this for nothing else.")
+        Button("Allow updates", onClick = actions::allowUpdates)
+    } else {
+        Body("Quiet closes when it's done. Open it again after that.", color = c.grey, size = 13.sp)
+        Button(if (state.updating) "Updating…" else "Update now", enabled = !state.updating, onClick = actions::update)
+    }
+    Dashes()
+}
 
 @Composable
 private fun Title(text: String) = Big(text, 34.sp, Modifier.semantics { heading() })
@@ -181,26 +212,39 @@ private fun Sorting(state: State, actions: Actions) {
             Line(n, when (v.kind) { Kind.SHOW -> "● Kindle"; Kind.DROP -> "× private"; else -> "○ waits" })
             Body(v.why, color = c.grey, size = 13.sp)
             if (open == n.key) Column(Modifier.padding(top = 8.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp)) {
-                if (n.person) Toggle("Always show ${n.who}", ch.stars.any { it.equals(n.who.trim(), true) }) { on ->
-                    actions.choose(ch.copy(stars = ch.stars.filterNot { it.equals(n.who.trim(), true) }.toSet() + if (on) setOf(n.who.trim()) else emptySet()))
-                }
-                Toggle("Always show ${n.app}", n.pkg in ch.always) { on ->
-                    actions.choose(ch.copy(always = if (on) ch.always + n.pkg else ch.always - n.pkg, never = ch.never - n.pkg))
-                }
-                Toggle("Never show ${n.app}", n.pkg in ch.never) { on ->
-                    actions.choose(ch.copy(never = if (on) ch.never + n.pkg else ch.never - n.pkg, always = ch.always - n.pkg))
-                }
+                NextTime(if (n.person || Rules.isEmail(n)) n.who else null, n.pkg, n.app, ch, actions)
             }
         }
     }
     Dashes()
+    Title("Log")
+    if (state.logOn) {
+        Body("Everything from the last ${Diary.DAYS} days, and what was done with it. Mark what was wrong to tune the sorting.")
+        Button("Open the log", onClick = actions::openLog)
+        Body("Locked on this phone, never sent anywhere. Of possible login codes only the app's name is kept.", color = c.grey, size = 13.sp)
+    } else {
+        Body("Off. Nothing is kept.")
+        Button("Keep a log", solid = false) { actions.keepLog(true) }
+    }
+    Dashes()
+    Title("Your name")
+    val me = remember { TextFieldState(ch.me) }
+    Body("So a group chat only gets through when someone means you.")
+    Field(me, "What people call you", 40)
+    Button("Save", solid = false, enabled = me.text.toString().trim() != ch.me) { actions.choose(ch.copy(me = me.text.toString().trim())) }
+    Dashes()
     Title("Always show these people")
-    ch.stars.sorted().forEach { name -> Toggle(name, true) { actions.choose(ch.copy(stars = ch.stars - name)) } }
+    ch.stars.sorted().forEach { name -> Toggle(name, true) { actions.choose(ch.star(name, false)) } }
     val name = rememberTextFieldState()
     Field(name, "Name, as your phone shows it", 60)
     Button("Add", solid = false, enabled = name.text.isNotBlank()) {
-        actions.choose(ch.copy(stars = ch.stars + name.text.trim().toString()))
+        actions.choose(ch.star(name.text.toString(), true))
         name.clearText()
+    }
+    if (ch.waits.isNotEmpty()) {
+        Dashes()
+        Title("These people can wait")
+        ch.waits.sorted().forEach { who -> Toggle(who, true) { actions.choose(ch.wait(who, false)) } }
     }
     val apps = (ch.always.map { it to "Always" } + ch.never.map { it to "Never" }).sortedBy { it.first }
     if (apps.isNotEmpty()) {
@@ -222,6 +266,81 @@ private fun Toggle(text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row
     Body(text)
 }
 
+/** What to do with the next one from the same person or app. */
+@Composable
+private fun NextTime(who: String?, pkg: String, app: String, ch: Choices, actions: Actions) {
+    if (who != null) {
+        Toggle("Always show $who", ch.isStar(who)) { actions.choose(ch.star(who, it)) }
+        Toggle("$who can wait", ch.canWait(who)) { actions.choose(ch.wait(who, it)) }
+    }
+    Toggle("Always show $app", pkg in ch.always) { actions.choose(ch.always(pkg, it)) }
+    Toggle("Never show $app", pkg in ch.never) { actions.choose(ch.never(pkg, it)) }
+}
+
+// ---------------------------------------------------------------- the log
+
+private val FILTERS = listOf("All", "Shown", "Waited", "Wrong")
+
+@Composable
+private fun Log(state: State, log: List<Entry>, actions: Actions, now: Long) {
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var many by rememberSaveable { mutableIntStateOf(40) }
+    var open by remember { mutableStateOf<String?>(null) }
+    var copied by remember { mutableStateOf(false) }
+    var sure by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Title("Log")
+        Big("× Close", 24.sp, Modifier.clickable(role = Role.Button, onClick = actions::closeLog).padding(8.dp))
+    }
+    Diary.tips(log, state.choices).take(2).forEach { tip ->
+        Body(tip.text)
+        Button("Yes") { actions.choose(tip.choices) }
+    }
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+        FILTERS.forEachIndexed { i, t ->
+            Big(t, 22.sp, Modifier.clickable(role = Role.Tab) { filter = i; many = 40 }.background(if (i == filter) c.ink else c.paper).padding(horizontal = 9.dp, vertical = 5.dp), if (i == filter) c.paper else c.ink, 1)
+        }
+    }
+    val list = log.filter { when (filter) { 1 -> it.kind == Kind.SHOW; 2 -> it.kind == Kind.COUNT; 3 -> it.wrong; else -> true } }
+    if (list.isEmpty()) Body(if (log.isEmpty()) "Nothing yet. It fills up as notifications come in." else "Nothing here.")
+    var day = ""
+    list.take(many).forEach { e ->
+        val d = date(e.at, now)
+        if (d != day) { day = d; Tag(d) }
+        Column(Modifier.fillMaxWidth().clickable { open = if (open == e.id) null else e.id }.padding(vertical = 2.dp), Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+                Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+                    Big(e.who.ifEmpty { e.app }, 27.sp, Modifier.weight(1f, fill = false), lines = 1)
+                    if (e.who.isNotEmpty()) Big(e.app, 19.sp, color = c.grey, lines = 1)
+                }
+                Big(clock(e.at), 19.sp, color = c.grey, lines = 1)
+            }
+            if (e.text.isNotEmpty()) Body(e.text, lines = if (open == e.id) 8 else 1)
+            val what = when { e.kind == Kind.DROP -> "× Private"; e.kind == Kind.COUNT -> "○ Waited"; e.sent -> "● Kindle"; else -> "● Handled before it was sent" }
+            Body("$what: ${e.why}" + if (e.wrong) " [marked wrong]" else "", color = c.grey, size = 13.sp)
+            if (open == e.id) Column(Modifier.padding(top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(4.dp)) {
+                Toggle(when (e.kind) { Kind.SHOW -> "Wrong: it could have waited"; Kind.DROP -> "Wrong: it wasn't a code"; else -> "Wrong: it should have been shown" }, e.wrong) { actions.markWrong(e.id, it) }
+                if (e.kind != Kind.DROP) NextTime(e.who.takeIf { e.person && ", " !in it }, e.pkg, e.app, state.choices, actions)
+            }
+        }
+    }
+    if (list.size > many) Button("Show older", solid = false) { many += 40 }
+    Dashes()
+    Body("To tune the rules themselves, copy a summary and paste it to Claude. It has app names, reasons and counts, but no people and no messages.", color = c.grey, size = 13.sp)
+    Button(if (copied) "Copied" else "Copy summary", solid = false, enabled = log.isNotEmpty()) { actions.copy(Diary.report(log, state.version)); copied = true }
+    Button(if (sure) "Tap again to delete it" else "Delete and stop the log", solid = false) {
+        if (sure) { actions.keepLog(false); actions.closeLog() }
+        sure = !sure
+    }
+}
+
+private fun time(at: Long) = Instant.ofEpochSecond(at).atZone(ZoneId.systemDefault())
+private fun clock(at: Long) = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(time(at))
+private fun date(at: Long, now: Long): String {
+    val d = time(at).toLocalDate()
+    return when (ChronoUnit.DAYS.between(d, time(now).toLocalDate())) { 0L -> "Today"; 1L -> "Yesterday"; else -> DateTimeFormatter.ofPattern("EEEE d MMM").format(d) }
+}
+
 // ---------------------------------------------------------------- setup
 
 @Composable
@@ -239,9 +358,9 @@ private fun Step(n: Int, title: String, done: Boolean, body: @Composable () -> U
 @Composable
 private fun Setup(state: State, actions: Actions, clock: () -> Long) {
     Step(1, "Read notifications", state.listening) {
-        if (state.listening) Body("On. They're sorted on this phone and never saved.")
+        if (state.listening) Body("On. They're sorted on this phone.")
         else {
-            Body("Turn on Quiet in the list that opens. They're sorted on this phone and never saved.")
+            Body("Turn on Quiet in the list that opens. They're sorted on this phone.")
             Button("Open settings", onClick = actions::allowListening)
             Body("Is the switch grey? Open App info, tap ⋮ at the top, then Allow restricted settings.", color = c.grey, size = 13.sp)
             Button("App info", solid = false, onClick = actions::openAppInfo)
@@ -274,6 +393,10 @@ private fun Setup(state: State, actions: Actions, clock: () -> Long) {
     }
     Step(4, "Connect Kindle", state.kindle) { Kindle(state, actions, clock) }
     Step(5, "Ask Claude (optional)", state.claudeOn) { AskClaude(state, actions) }
+    Big("Quiet ${state.version}", 30.sp, Modifier.semantics { heading() })
+    Body("It looks for a new version when you open it, never in the background. Only updates signed with the same key as this app are installed.", color = c.grey, size = 13.sp)
+    Button(if (state.looking) "Looking…" else "Check for updates", solid = false, enabled = !state.looking && !state.updating, onClick = actions::lookForUpdate)
+    Dashes()
     var sure by rememberSaveable { mutableStateOf(false) }
     Body("Selling this phone, or starting over? This clears your Kindle's list and forgets every key. If a device is lost, run disconnectAll in the Google script too.", color = c.grey, size = 13.sp)
     Button(if (sure) "Tap again to disconnect" else "Disconnect everything", solid = false) {
@@ -315,11 +438,16 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
 @Composable
 private fun AskClaude(state: State, actions: Actions) {
     val key = remember { TextFieldState() }
-    Body("The phone decides most messages itself. For unclear ones it can ask Claude: does this need an answer today?")
-    Body("Claude sees the text without the sender's name, numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
+    Body("The phone decides most messages itself. For unclear ones, and emails that sound urgent, it can ask Claude: would you regret seeing this three hours late?")
+    Body("Claude sees the text, the hour and the weekday, but not the sender's name, phone numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
         Toggle("Ask Claude", state.claudeOn) { actions.setClaude(null, it, state.model) }
         Toggle("Use Haiku, about 20 times cheaper than Sonnet", state.model == Claude.HAIKU) { actions.setClaude(null, state.claudeOn, if (it) Claude.HAIKU else Claude.SONNET) }
+        val about = remember { TextFieldState(state.choices.about) }
+        Body("What matters to you right now? Claude reads this with every question.")
+        Field(about, "I'm moving house, so the landlord and movers matter. Work can wait after 6.", 500)
+        Button("Save", solid = false, enabled = about.text.toString().trim() != state.choices.about) { actions.choose(state.choices.copy(about = about.text.toString().trim())) }
+        Body("Names of people don't help here, because Claude doesn't see who wrote. Choose people under Sorting.", color = c.grey, size = 13.sp)
         Body("At most ${Prefs.DAILY} questions a day.", color = c.grey, size = 13.sp)
         Button("Remove key", solid = false) { actions.setClaude("", false, state.model) }
     } else {

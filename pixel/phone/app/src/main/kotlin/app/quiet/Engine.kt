@@ -10,16 +10,21 @@ import android.os.PowerManager
 import android.os.SystemClock
 import app.quiet.core.PairCode
 import app.quiet.core.Seal
+import app.quiet.data.ChipKey
 import app.quiet.data.Claude
+import app.quiet.data.Journal
 import app.quiet.data.Keys
 import app.quiet.data.PairServer
 import app.quiet.data.Prefs
 import app.quiet.data.Relay
 import app.quiet.data.Secrets
 import app.quiet.domain.Choices
+import app.quiet.domain.Diary
+import app.quiet.domain.Entry
 import app.quiet.domain.Kind
 import app.quiet.domain.Note
 import app.quiet.domain.Pace
+import app.quiet.domain.Question
 import app.quiet.domain.Rules
 import app.quiet.domain.Snapshot
 import app.quiet.domain.Verdict
@@ -39,8 +44,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
+import java.time.ZonedDateTime
 import java.util.Collections
 
 data class Pairing(val code: String, val until: Long)
@@ -59,7 +66,15 @@ data class State(
     val sentAt: Long? = null,
     val problem: String? = null,
     val busy: Boolean = false,
+    val log: List<Entry>? = null,  // only while you look at it
+    val logOn: Boolean = true,
     val pairing: Pairing? = null,
+    val version: String = "",
+    val update: Int? = null,       // a newer version
+    val looking: Boolean = false,  // for one
+    val updating: Boolean = false,
+    val mayUpdate: Boolean = false, // you allowed it in Android's settings
+    val byHand: Boolean = false,   // it didn't work
 )
 
 /** Decides what goes to the Kindle, and sends it. */
@@ -69,7 +84,8 @@ class Engine(private val app: Context) {
     private val power = app.getSystemService(PowerManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val one = Mutex()
-    val state = MutableStateFlow(State())
+    val state = MutableStateFlow(State(version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()))
+    val updater by lazy { Updater(app, scope, state) }
 
     @Volatile var keys: Keys = secrets.load()
         private set
@@ -78,6 +94,9 @@ class Engine(private val app: Context) {
     private val answers = Collections.synchronizedMap(object : LinkedHashMap<String, Boolean>() { // Claude's, by message
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Boolean>) = size > 200
     })
+
+    private val logChip = ChipKey("quiet-log")
+    private val journal = Journal(File(app.noBackupFilesDir, "log"), logChip::write, logChip::read) { !prefs.logOff }
 
     init { publish() }
 
@@ -98,6 +117,7 @@ class Engine(private val app: Context) {
             SyncWorker.heartbeat(app)
             prefs.beat = true
         }
+        scope.launch { Listener.instance?.notes()?.forEach(::log) } // what came in while nobody listened
         plan(Pace.BURST)
     }
 
@@ -140,18 +160,23 @@ class Engine(private val app: Context) {
     }
 
     /** Send what's important now, if that changed or if a [report] is due. False means: try again later. */
-    suspend fun sync(report: Boolean = false): Boolean = one.withLock {
+    suspend fun sync(report: Boolean = false): Boolean = try { send(report) } finally { writeLog() }
+
+    private suspend fun send(report: Boolean): Boolean = one.withLock {
         // Without a list from Android, sending would wipe the Kindle's
         val notes = Listener.instance?.notes() ?: return@withLock false
         val sorted = notes.map { it to verdict(it) }
+        sorted.forEach { (n, v) -> journal.decided(n, v, now()) }
         state.update { it.copy(sorted = sorted.sortedByDescending { p -> p.first.at }) }
         val k = keys
         if (!k.connected) return@withLock true
-        val print = Snapshot.shown(sorted, now()).associate { it.key to Snapshot.mark(it) }
+        val needs = Snapshot.shown(sorted, now())
+        val print = needs.associate { it.key to Snapshot.mark(it) }
         if (print == shown && !(report && Pace.mustReport(state.value.sentAt, now()))) return@withLock true
         try {
             val r = Relay.post(k.address, Snapshot.of(sorted, Seal.unhex(k.seal), now()).toJson(k.phone))
             if (r.optBoolean("ok")) {
+                journal.sent(needs.filter { shown?.get(it.key) != Snapshot.mark(it) }.map(Diary::id), now())
                 shown = print
                 state.update { it.copy(sentAt = now(), problem = null) }
             } else {
@@ -185,9 +210,45 @@ class Engine(private val app: Context) {
         val id = id(n)
         val yes = answers[id] ?: run {
             if (!prefs.mayAsk(now() / 86_400)) return fallback
-            runCatching { Claude(keys.claude, prefs.model).use { it.needsYou(n) } }.getOrNull()?.also { answers[id] = it }
+            runCatching { Claude(keys.claude, prefs.model).use { it.needsYou(n, choices, Question.moment(ZonedDateTime.now())) } }.getOrNull()?.also { answers[id] = it }
         } ?: return fallback
         return if (yes) Verdict(Kind.SHOW, "Claude: needs you") else Verdict(Kind.COUNT, "Claude: can wait")
+    }
+
+    // ------------------------------------------------------------ the log
+
+    /** In memory only, for now. */
+    fun log(n: Note) {
+        val v = rule(n)
+        val ask = v.kind == Kind.ASK
+        if (journal.seen(n, if (ask) Rules.withoutClaude(n, v) else v, open = ask && mayAsk(n), now())) scope.launch { writeLog() }
+    }
+
+    private fun writeLog() { runCatching { journal.write(now()) }.getOrNull() } // never a reason not to send
+
+    fun openLog() {
+        scope.launch {
+            val l = runCatching { journal.read(now()) }.getOrDefault(emptyList())
+            state.update { it.copy(log = l) }
+        }
+    }
+
+    fun closeLog() = state.update { it.copy(log = null) }
+
+    fun markWrong(id: String, yes: Boolean) {
+        state.update { s -> s.copy(log = s.log?.map { if (it.id == id) it.copy(wrong = yes) else it }) }
+        scope.launch { runCatching { journal.wrong(id, yes, now()) }.getOrNull() }
+    }
+
+    /** Off also deletes what's there. */
+    fun keepLog(on: Boolean) {
+        prefs.logOff = !on
+        state.update { it.copy(log = emptyList()) }
+        scope.launch {
+            journal.clear()
+            logChip.forget()
+            publish()
+        }
     }
 
     // ------------------------------------------------------------ the screens
@@ -199,10 +260,11 @@ class Engine(private val app: Context) {
             val known = s.sorted.associate { (n, v) -> n to v }
             s.copy(
                 listening = Listener.instance != null,
+                mayUpdate = app.packageManager.canRequestPackageInstalls(),
                 unlimited = power.isIgnoringBatteryOptimizations(app.packageName),
                 google = keys.connected, kindle = keys.connected && prefs.kindle,
                 claudeKey = keys.claude.isNotEmpty(), claudeOn = prefs.claudeOn, model = prefs.model,
-                choices = choices,
+                choices = choices, logOn = !prefs.logOff,
                 sorted = notes?.map { n -> n to rule(n).let { r -> if (r.kind != Kind.ASK) r else known[n] ?: Rules.withoutClaude(n, r) } }
                     ?.sortedByDescending { it.first.at } ?: s.sorted,
             )
@@ -210,6 +272,7 @@ class Engine(private val app: Context) {
     }
 
     fun choose(c: Choices) {
+        if (c.about != choices.about || c.me != choices.me) answers.clear() // Claude may see it differently now
         choices = c
         prefs.choices = c
         publish()
@@ -349,12 +412,14 @@ class Engine(private val app: Context) {
                 if (k.connected) runCatching { Relay.post(k.address, Snapshot(0, emptyList()).toJson(k.phone)) }
                 SyncWorker.stop(app)
                 secrets.forget()
+                journal.clear()
+                logChip.forget()
                 prefs.forget()
                 keys = Keys()
                 choices = Choices()
                 shown = null
                 answers.clear()
-                state.value = State()
+                state.update { State(version = it.version, update = it.update) }
             }
             publish()
         }

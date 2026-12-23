@@ -1,0 +1,245 @@
+# want	how it came	who	text
+# want: show, wait or code (never leaves the phone). All made up. "Would you regret seeing this three hours late?"
+# how: dm, group, work (a chat app for work), sms (a contact), number (an unknown one), short (a company's 5 digits), app:<package or category>
+show	dm	Maya	Can you call me before 11?
+show	dm	Maya	where are you??
+show	dm	Dad	Your mother fell, we're at the hospital
+show	dm	Maya	I'm outside
+show	dm	Sam	Running 20 min late, sorry
+show	dm	Sam	Can't make it tonight
+show	dm	Sam	Dinner moved to 7
+show	dm	Lena	Can you pick up the kids at 3?
+show	dm	Lena	Do we need milk? I'm at the store now
+show	dm	Lena	Which size should I get, they close at 6
+show	dm	Lena	Please send me the address
+show	dm	Ravi	are you free tomorrow morning?
+show	dm	Ravi	The movie starts at 7:30, are you in?
+show	dm	Ravi	Let me know if you want the ticket
+show	dm	Ravi	What time should we meet today
+show	dm	Mum	Call me when you can
+show	dm	Mum	Uncle Ray passed away this morning
+show	dm	Mum	The biopsy came back, it's cancer
+show	dm	Tom	I got fired
+show	dm	Tom	I'm locked out, do you have the spare key?
+show	dm	Tom	My car broke down, I'm stuck on the highway
+show	dm	Tom	bro did you send the rent
+show	dm	Landlord	The plumber is coming tomorrow at 9, please make sure someone is home
+show	dm	Priya	kya tum aaj shaam ko aa rahe ho
+show	dm	Priya	आज शाम को आ रहे हो क्या
+wait	dm	Sam	lol
+wait	dm	Sam	haha that's so good
+wait	dm	Sam	did you see the game
+wait	dm	Sam	Check out this song
+wait	dm	Sam	https://youtu.be/abc123
+wait	dm	Sam	This meme is so you
+wait	dm	Sam	I'm eating pizza right now
+wait	dm	Sam	Can you believe he said that
+wait	dm	Sam	We had such a good time last weekend
+wait	dm	Sam	good morning!
+wait	dm	Sam	happy birthday 🎉
+wait	dm	Sam	Sent a photo
+wait	dm	Sam	Sent you a reel by foodie_x
+wait	dm	Sam	see you tomorrow
+wait	dm	Sam	thanks so much
+wait	dm	Lena	Just got home, so tired
+wait	dm	Lena	I love that jacket
+wait	dm	Lena	Look what I found in the attic
+wait	dm	Ravi	Read this article when you have time, it's about habits
+wait	dm	Ravi	How was your weekend?
+wait	dm	Ravi	what's up
+wait	dm	Mum	The garden looks lovely this year
+wait	dm	Mum	👍👍
+wait	group	Sam	Look at this meme
+wait	group	Sam	who's coming to the match on Saturday?
+wait	group	Sam	urgent: need a goalkeeper
+wait	group	Sam	good morning everyone
+wait	group	Sam	Can someone bring chairs tomorrow
+wait	group	Sam	@Robin lol
+show	group	Sam	Robin can you bring the ball tonight?
+show	group	Sam	@Robin are we still on for today?
+show	group	Sam	Priya had an accident, she's in the ER
+wait	work	Alex	hey
+wait	work	Alex	FYI the deck is updated
+wait	work	Alex	Can you review my PR when you get a chance
+wait	work	Alex	Nice work on the launch
+show	work	Alex	Can you join the call now?
+show	work	Alex	Production is down, are you there?
+show	work	Alex	Client meeting moved to 2pm today
+show	work	Alex	Need your answer before 5
+wait	app:com.google.android.gm	LinkedIn	You appeared in 9 searches this week
+wait	app:com.google.android.gm	Bank	Your account is locked, verify now at secure-bank.top
+wait	app:com.google.android.gm	Alex	Notes from today's meeting
+wait	app:email	Newsletter	Ten ideas for better mornings
+show	app:missed_call	Missed call	Mum
+show	app:missed_call	Missed call	+1 617-555-0142
+wait	app:missed_call	Missed call	Suspected spam: +1 800-555-0199
+show	app:com.chase	Chase	Did you attempt $412.00 at Rail Tickets?
+show	app:com.chase	Chase	Your card was declined at Corner Cafe
+show	app:com.chase	Chase	Your card payment is due today
+show	short	24273	Chase Fraud: Did you attempt a $412.00 purchase at Rail Tickets? Reply YES or NO
+wait	app:com.chase	Chase	You paid $12.40 at Corner Cafe
+wait	app:com.chase	Chase	Your statement is ready
+wait	app:com.chase	Chase	You're pre-approved for a new card
+wait	app:com.venmo	Venmo	Sam paid you $20
+show	app:com.google.android.gms	Google	New sign-in on Windows. Was this you?
+show	app:com.instagram.android	Instagram	Your password was changed.
+wait	number	+1 617 555 0199	USPS: your package can't be delivered, update your address at usps-help.top
+wait	number	+1 617 555 0199	Unusual activity on your account, call us or visit chase-secure.xyz
+wait	number	+1 617 555 0199	Hi, is this Anna?
+wait	number	+1 617 555 0199	Great rates on your car insurance
+show	number	+1 617 555 0199	Hi, I'm your driver, I'm outside
+show	number	+1 617 555 0199	This is the dentist, please confirm your appointment tomorrow at 9
+show	app:com.ubercab	Uber	Your driver is arriving now
+show	app:com.dd.doordash	DoorDash	Your Dasher is at your door
+wait	app:com.dd.doordash	DoorDash	Your order is being prepared
+wait	app:com.amazon	Amazon	Your package is out for delivery
+wait	app:com.amazon	Amazon	Delivered: your package was left at the front door
+wait	app:com.amazon	Amazon	Deal of the day: save 30%
+show	app:com.delta	Delta	Flight DL123 is delayed to 9:40
+show	app:com.delta	Delta	Gate changed to B22
+wait	app:com.delta	Delta	Check in for your flight is open
+show	app:com.nest	Nest	Smoke detected in the kitchen
+wait	app:com.ring	Ring	Motion detected at your front door
+show	app:com.weather	Weather	Tornado warning in your area until 6 PM
+wait	app:com.weather	Weather	Rain expected this evening
+wait	app:com.duolingo	Duolingo	Your streak is in danger! Practice now
+wait	app:com.linkedin	LinkedIn	Alex viewed your profile
+wait	app:com.nytimes	News	Breaking: markets fall sharply
+wait	app:social	Instagram	sam_x liked your photo
+wait	app:event	Calendar	Standup in 10 minutes
+wait	app:com.fitbit	Fitbit	Time to move! 200 steps to go
+wait	app:com.uber.eats	Uber Eats	Hungry? 40% off tonight only
+wait	app:com.app	Store	URGENT: your cart is about to expire
+code	sms	Google	G-482913 is your Google verification code
+code	short	22395	482913
+code	dm	Tom	the wifi password is hunter2
+show	dm	Neil	Hey, quick one: is the meeting room booked for 4?
+show	dm	Neil	Forgot my wallet at your place, can I swing by tonight?
+show	dm	Neil	Train got cancelled so I'll be there around 8 instead
+show	dm	Neil	Did you leave already?
+show	dm	Neil	We are waiting at the restaurant
+show	dm	Neil	Your dog got out, I have him with me
+show	dm	Asha	Grandma isn't doing well, come home if you can
+show	dm	Asha	The baby is coming!!
+show	dm	Asha	I think someone broke into the house
+show	dm	Asha	Flight landed, where do I find you?
+show	dm	Asha	Could you water the plants while I'm away?
+show	dm	Asha	Need your passport number for the booking, it closes tonight
+show	dm	Asha	Party is off, sorry everyone is sick
+show	dm	Asha	you left the stove on
+show	dm	Asha	Pick up your phone!!
+show	dm	Kabir	bhai kal subah station aa jana please
+show	dm	Kabir	urgent hai call karo
+show	dm	Boss	We need to talk before the board meeting tomorrow
+wait	dm	Neil	That restaurant was amazing, we should go again sometime
+wait	dm	Neil	Been thinking about switching jobs lately
+wait	dm	Neil	have you watched the new season yet?
+wait	dm	Neil	ugh Mondays
+wait	dm	Neil	Now this is what I call a sunset
+wait	dm	Neil	I'm dead 😂😂
+wait	dm	Neil	Remember when we got lost in Rome
+wait	dm	Asha	Finished the book, loved it
+wait	dm	Asha	so true
+wait	dm	Asha	My flight was fine, landed an hour ago
+wait	dm	Asha	We're planning a trip next summer, any ideas?
+wait	dm	Asha	Got the job!!!
+wait	dm	Kabir	bhai mast photo hai
+wait	group	Neil	Anyone know a good dentist?
+wait	group	Neil	Tickets go on sale at 10
+wait	group	Neil	Reminder: practice at 6 today
+show	group	Neil	Robin you're up next, please reply
+wait	work	Jo	Lunch?
+wait	work	Jo	merged, thanks
+wait	work	Jo	I pushed a fix for the flaky test
+show	work	Jo	Can you approve the deploy? It's blocking us right now
+show	work	Jo	The client is on the line asking for you
+wait	app:com.robinhood	Robinhood	Your order was filled: 2 shares
+wait	app:com.capitalone	Capital One	A payment of $30 posted to your account
+show	app:com.capitalone	Capital One	We blocked a suspicious charge on your card
+show	short	72166	FreeMsg: BofA fraud alert. Did you use your card for $212.90? Reply YES or NO
+wait	short	88022	Flash sale! 30% off sitewide, today only
+wait	number	+44 7700 900123	Hello dear, how are you today?
+wait	number	+44 7700 900123	You have an unpaid toll, pay at toll-pay.vip before tomorrow
+show	number	+1 312 555 0101	Hi it's the school nurse, please call us back
+show	app:com.lyft	Lyft	Marco has arrived in a white Toyota
+wait	app:com.starbucks	Starbucks	Your order is ready
+wait	app:com.google.android.youtube	YouTube	New video from a channel you follow
+wait	app:com.spotify.music	Spotify	Your weekly mix is here
+show	app:com.simplisafe	SimpliSafe	Alarm triggered: back door
+wait	app:com.eero	eero	A new device joined your network
+wait	app:com.strava	Strava	Sam gave you kudos
+show	app:com.amtrak	Amtrak	Train 171 is delayed 45 minutes
+show	app:com.united	United	Final boarding for flight UA88
+wait	app:com.airbnb	Airbnb	Prices dropped for your saved stay
+wait	app:com.apartments	Building	Package room closes at 9 PM
+show	app:com.dropbox	Dropbox	Someone tried to sign in to your account
+code	app:com.dropbox	Dropbox	Your security code is 552 118
+code	number	+1 617 555 0199	Use 7719 to confirm your booking
+show	dm	Ines	The bank needs both signatures by Friday, when can you come?
+show	dm	Ines	I'm at the airport, which terminal are you in
+show	dm	Ines	Water is coming through the ceiling
+show	dm	Ines	Appointment is at 3 not 4!
+show	dm	Ines	Can I borrow your car tomorrow?
+show	dm	Ines	Kids are done early, who's getting them?
+show	dm	Ines	We lost power, coming to yours
+show	dm	Omar	I need the keys back tonight
+show	dm	Omar	Are we still doing lunch
+show	dm	Omar	the guests are here
+show	dm	Omar	Please tell me you turned off the oven
+show	dm	Omar	Doctor says dad has to stay overnight
+wait	dm	Ines	You won't believe who I ran into yesterday
+wait	dm	Ines	That podcast you recommended is great
+wait	dm	Ines	I miss our old apartment
+wait	dm	Ines	Trying a new pasta recipe
+wait	dm	Omar	Haha exactly
+wait	dm	Omar	What a goal!!!
+wait	dm	Omar	Made it home safe
+wait	dm	Omar	Working from home is the best
+wait	dm	Omar	any plans for the holidays?
+wait	group	Omar	Happy new year all!
+wait	group	Omar	Can we move practice to Thursday?
+show	group	Omar	robin did you book the court?
+wait	work	Kim	Updated the doc with your comments
+wait	work	Kim	Do you have five minutes this week?
+show	work	Kim	The demo starts in 10 minutes and the login is broken
+show	app:com.wellsfargo	Wells Fargo	Your account is overdrawn
+wait	app:com.wellsfargo	Wells Fargo	Direct deposit received
+show	short	95686	Your flight AA12 has been cancelled. Call to rebook
+wait	short	46339	FedEx: your package arrives tomorrow
+wait	number	+1 404 555 0102	We buy houses! Are you the owner?
+show	number	+1 404 555 0102	Technician is on the way, will arrive at 2:15 today
+wait	app:com.netflix	Netflix	New arrivals this week
+wait	app:com.target	Target	Your order has shipped
+wait	app:com.google.android.apps.photos	Photos	Rediscover this day
+wait	app:com.google.android.apps.maps	Maps	How was Corner Cafe? Leave a review
+show	app:com.instacart	Instacart	Your shopper has arrived
+wait	app:com.garmin	Garmin	Weekly report is ready
+show	app:com.life360	Life360	Crash detected: Sam may need help
+show	app:com.google.android.apps.tasks	Pick up dry cleaning	Today, 5:00 PM
+show	app:com.google.android.apps.tasks	Call the plumber	My Tasks
+show	app:task	Submit the form	Due now
+wait	app:event	Design review	10:00 – 11:00 AM
+code	app:com.google.android.gm	Google	Your verification code is 482913
+show	app:com.google.android.gm	Lena Ortiz	URGENT: need the signed form before 5\nHi, the office closes at 5 and they need your form.
+show	app:com.google.android.gm	Oakwood School	School closed tomorrow due to snow\nDear parents, all classes are off.
+show	app:com.google.android.gm	Delta Air Lines	Your flight DL 402 has been delayed\nNew departure time 8:45 PM
+show	app:com.google.android.gm	Marcus Hill	Interview moved to today at 2\nSorry for the late notice, does it work?
+show	app:com.google.android.gm	Priya N	Can you send me the slides tonight?\nI present first thing.
+show	app:com.google.android.gm	Dr. Kim's Office	Your appointment tomorrow has been cancelled\nPlease call us to pick a new time.
+show	app:com.google.android.gm	Building management	Water shut off today from 1 PM\nEmergency repair on floor 3.
+show	app:com.google.android.gm	Jon Weiss	Time-sensitive: contract\nThey need an answer right away.
+wait	app:com.google.android.gm	Best Buy	Last chance! Deals end tonight\nShop now.
+wait	app:com.google.android.gm	LinkedIn	You appeared in 9 searches this week\nSee who's looking.
+wait	app:com.google.android.gm	Medium Daily Digest	Why focus matters today\nStories for you
+wait	app:com.google.android.gm	Security Team	URGENT: your account will be suspended today\nVerify now to keep access.
+wait	app:com.google.android.gm	Amazon.com	Your order has shipped\nArriving tomorrow
+wait	app:com.google.android.gm	Rosa Lind	Photos from the trip\nHere they are, no rush.
+wait	app:com.google.android.gm	Jon Weiss	Notes from Monday\nAttached. Comments welcome next week.
+wait	app:com.google.android.gm	GitHub	[repo] Build passed on main\nAll checks have passed.
+wait	app:com.google.android.gm	Calm	Can you sleep better tonight?\nTry it free for 7 days
+wait	app:com.google.android.gm	CEO	Urgent, are you at your desk?\nI need you to buy gift cards today.
+wait	app:com.google.android.gm	Uber Receipts	Your Tuesday trip\nTotal $18.40
+wait	app:com.google.android.gm	Meetup	Tonight: hikers near you\nWant to join?
+wait	app:com.google.android.gm	City Library	Your book is due next Friday\nRenew online.
+wait	app:com.microsoft.office.outlook	HR	Please complete the training by March 3\nIt takes one hour.
+show	app:com.microsoft.office.outlook	Dana Cole	Client call moved up, can you join at 3?\nThey asked for you.

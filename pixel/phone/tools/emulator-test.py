@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Drives the real, shrunk release build on an emulator: tools/emulator-test.py signed.apk"""
-import re, subprocess, sys, time
+"""Drives the real, shrunk release build on an emulator:
+tools/emulator-test.py this.apk next.apk next-signed-by-a-stranger.apk next-version"""
+import base64, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
 
@@ -68,7 +69,7 @@ expect("Setup isn't finished")
 expect("sorted on this phone")
 tap("Sorting", scroll=False)
 expect("Parcel")
-expect("Delivery today")
+expect("Order or parcel")
 expect("Promotion")
 expect("stays on this phone")
 if "482913" in words():
@@ -85,6 +86,26 @@ types = re.search(r'app\.quiet/[^>]*>\s*<allowed[^>]*types="(\d+)"', policy)
 if not types or types[1] != "3":
     raise SystemExit("silent notifications reach the app: " + str(re.findall(r"<[^>]*app\.quiet[^>]*>[^>]*>", policy)))
 print("ok: silent notifications don't reach the app")
+# The log, behind the phone's lock when it has one
+adb("shell", "locksettings", "set-pin", "2580")
+tap("Open the log")
+time.sleep(2)
+if any(w in words().lower() for w in ("delete and stop", "waited")):
+    raise SystemExit("the log opens without the PIN: " + words())
+print("ok: the log asks for the PIN")
+adb("shell", "input", "text", "2580")
+adb("shell", "input", "keyevent", "KEYCODE_ENTER")
+time.sleep(4)
+expect("stays on this phone")
+expect("Parcel")
+if "482913" in words() or "| login |" in words().lower():
+    raise SystemExit("the login code is in the log: " + words())
+adb("shell", "locksettings", "clear", "--old", "2580")
+disk = base64.b64decode(adb("shell", "su 0 sh -c 'cat /data/data/app.quiet/no_backup/log/* | base64'"))
+if len(disk) < 100 or any(w in disk for w in (b"Parcel", b"package", b"482913", b"Shop")):
+    raise SystemExit(f"the log isn't locked on disk: {disk[:300]}")
+print("ok: the log is there, and unreadable on disk")
+tap("Close")
 tap("Setup", scroll=False)
 # The key store, the shrunk SDK and TLS, all the way to a real "no" from Anthropic
 for attempt in range(3):  # letters typed through adb can get lost while the keyboard slides in
@@ -108,3 +129,69 @@ for secret in ("482913", "sk-ant-not", "out for delivery"):
 print("ok: nothing in the log")
 if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
     raise SystemExit("it crashed")
+
+# Updating itself, from a file that's already downloaded (GitHub only ever has the real key's versions)
+this, following, stranger, number = sys.argv[1:5]
+HOME = "/data/data/app.quiet"
+
+
+def downloaded(apk, name):
+    adb("shell", "am", "force-stop", "app.quiet")
+    adb("push", apk, "/data/local/tmp/u.apk")
+    adb("shell", f"su 0 sh -c 'mkdir -p {HOME}/cache/update && cp /data/local/tmp/u.apk {HOME}/cache/update/{name}.apk && "
+                 f"chown -R $(stat -c %u:%g {HOME}) {HOME}/cache/update && restorecon -R {HOME}/cache'")
+    adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
+    time.sleep(12)
+
+
+def version():
+    return re.search(r"versionCode=(\d+)", adb("shell", "dumpsys", "package", "app.quiet"))[1]
+
+
+before = version()
+if "Success" in adb("install", "-r", stranger, check=False):
+    raise SystemExit("Android took an app signed by someone else")
+for apk, name, what in ((stranger, number, "signed by someone else"), (this, number, "an old version under a new number")):
+    downloaded(apk, name)
+    if "is here" in words().lower() or version() != before:
+        raise SystemExit(f"offers an update that's {what}: {words()}")
+    print("ok: refuses an update that's", what)
+downloaded(following, number)
+expect(f"Quiet 1.{number} is here")
+tap("Allow updates")
+if "app.quiet" in adb("shell", "dumpsys activity activities | grep -m1 topResumedActivity"):
+    raise SystemExit("Android's settings didn't open: " + words())
+adb("shell", "appops", "set", "app.quiet", "REQUEST_INSTALL_PACKAGES", "allow")  # the switch on that page
+adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
+time.sleep(12)
+tap("Update now")
+for _ in range(20):
+    time.sleep(3)
+    if version() == number:
+        break
+else:
+    raise SystemExit(f"it didn't update: {words()}\n{adb('logcat', '-d', '-t', '300', 'PackageInstallerSession:*', 'PackageManager:*', 'AndroidRuntime:E', '*:S')}")
+print("ok: updated itself with one tap, to", version())
+adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
+time.sleep(8)
+if "is here" in words().lower():
+    raise SystemExit("still offers the version it has")
+if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
+    raise SystemExit("it crashed")
+print("ok: the new version runs")
+tap("Sorting", scroll=False)
+post("d", "Florist", "Your order is ready for pickup")
+adb("shell", "input", "keyevent", "KEYCODE_HOME")
+time.sleep(2)
+adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")  # the list is read when you open the app
+expect("Florist")
+print("ok: still gets notifications after the update")
+tap("Open the log")
+expect("Florist")
+for _ in range(4):
+    if "out for delivery" in words():
+        break
+    adb("shell", "input", "swipe", "500", "1500", "500", "700", "300")
+else:
+    raise SystemExit("the update lost the log: " + words())
+print("ok: the log is still there after the update")

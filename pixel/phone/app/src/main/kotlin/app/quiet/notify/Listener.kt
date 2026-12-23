@@ -11,8 +11,9 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import app.quiet.QuietApp
 import app.quiet.domain.Note
+import app.quiet.domain.Rules
 
-/** Android tells this service about every notification. It keeps nothing: it reads the list when asked. */
+/** Android tells this service about every notification. It keeps nothing itself: it reads the list when asked. */
 class Listener : NotificationListenerService() {
     private val engine get() = (application as QuietApp).engine
 
@@ -34,6 +35,7 @@ class Listener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification, ranking: RankingMap) {
         if (sbn.isOngoing) return // music, downloads and maps update all the time
         val note = note(sbn, ranking)
+        if (note != null) engine.log(note)
         when {
             note != null && engine.mayShow(note) -> if (!engine.knows(note)) engine.changed(news = true)
             engine.isShown(sbn.key) -> engine.changed(news = false)
@@ -73,7 +75,8 @@ class Listener : NotificationListenerService() {
             at = (last?.timestamp?.takeIf { it > 0 } ?: sbn.postTime) / 1000,
             group = if (chat?.isGroupConversation == true) (chat.conversationTitle?.toString() ?: title).ifBlank { "Group" } else null,
             person = last != null || message,
-            category = n.category,
+            // Google Calendar may tell you about a task when the Tasks app isn't installed
+            category = if (sbn.packageName.startsWith("com.google.") && rank?.channel?.let { "task" in "${it.id} ${it.name}".lowercase() } == true) Rules.TASK else n.category,
             priority = rank?.channel?.isImportantConversation == true,
             silent = (rank?.importance ?: DEFAULT) < DEFAULT,
             background = sbn.isOngoing || answered || sbn.packageName == packageName || n.flags and Notification.FLAG_GROUP_SUMMARY != 0,

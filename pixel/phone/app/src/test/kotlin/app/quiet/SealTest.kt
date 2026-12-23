@@ -30,7 +30,12 @@ class SealTest {
         val s = Snapshot.of(show(note(1, "Secret plan 🎉")) + (note(2) to Verdict(Kind.COUNT, "")) + (note(3) to Verdict(Kind.DROP, "")), key, 100_000)
         assertEquals(1, s.waiting)
         val json = s.toJson("pk")
-        for (bad in listOf("Secret", "Maya", "Messages", "k1")) assertFalse(json.contains(bad))
+        // The sealed part is random letters, so two of them can spell "k1" by chance
+        val around = json.replace(s.needs[0].box, "")
+        assertTrue(around.length < json.length)
+        for (bad in listOf("Secret", "Maya", "Messages", "k1")) assertFalse(bad, bad in around)
+        val sealed = java.util.Base64.getDecoder().decode(s.needs[0].box).toString(Charsets.ISO_8859_1)
+        for (bad in listOf("Secret", "Messages")) assertFalse(bad, bad in sealed)
         // The same message keeps its name, but is never sealed the same way twice
         val again = Snapshot.of(show(note(1, "Secret plan 🎉")), key, 100_000)
         assertEquals(s.needs[0].id, again.needs[0].id)
