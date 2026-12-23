@@ -35,6 +35,7 @@ local Brief = {
     FEED_GAP = 30,          -- presses closer together than this reuse the feed
     MAX_NEEDS = 5,          -- a short list, on purpose
     KEEP = 24 * 3600,       -- a message is forgotten after a day, here too
+    READ_HOSTS = { ["www.quantamagazine.org"] = true, ["aeon.co"] = true }, -- see READS in pixel/relay/Code.gs
     PHONE_QUIET = 26 * 3600, -- the phone reports at least once a day; longer means it stopped
     ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
 }
@@ -43,6 +44,12 @@ local store
 local function cache()
     if not store then store = LuaSettings:open(DataStorage:getSettingsDir() .. "/pixel_brief.lua") end
     return store
+end
+
+-- LuaSettings keeps the version before as a backup, which would keep deleted messages too.
+local function save()
+    cache():flush()
+    os.remove(DataStorage:getSettingsDir() .. "/pixel_brief.lua.old")
 end
 Brief.cache = cache
 
@@ -62,7 +69,7 @@ function Brief.getPlace() return G_reader_settings:readSetting("pixel_dash_place
 function Brief.setPlace(place)
     G_reader_settings:saveSetting("pixel_dash_place", place)
     cache():delSetting("weather")
-    cache():flush()
+    save()
 end
 
 local FAHRENHEIT = { US = true, BS = true, BZ = true, KY = true, PW = true, LR = true, FM = true, MH = true }
@@ -114,7 +121,7 @@ function Brief.setFeed(url, key)
     f:close()
     Brief.feed_got = nil
     for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
-    cache():flush()
+    save()
     return true
 end
 
@@ -122,7 +129,7 @@ end
 function Brief.forgetFeed()
     os.remove(Brief.feedFile())
     for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
-    cache():flush()
+    save()
 end
 
 --- The key to the boxes, 32 bytes, or nil.
@@ -308,8 +315,9 @@ function Brief.parseFeed(json, now)
         end
     end
     table.sort(feed.events, function(a, b) return a.start < b.start end)
+    -- Only from sites on our own list: this gets downloaded and opened
     local a = d.read
-    if type(a) == "table" and str(a.title) ~= "" and str(a.url):match("^https://%S+$") then
+    if type(a) == "table" and str(a.title) ~= "" and Brief.READ_HOSTS[str(a.url):match("^https://([%w%.%-]+)/%S*$") or ""] then
         feed.read = { title = a.title, url = a.url, source = str(a.source) }
     end
     return feed
@@ -366,7 +374,7 @@ function Brief.hide(id, until_t)
         while #done > 20 do table.remove(done, 1) end
         cache():saveSetting("done", done)
     end
-    cache():flush()
+    save()
 end
 
 -- The feed's address, plus what was marked done since the last answer.
@@ -438,7 +446,7 @@ function Brief.background(urls, done)
         local Drive = require("pixel/drive")
         local out = {}
         for name, url in pairs(urls) do
-            local ok, code, body = pcall(name == "feed" and Secure.get or Drive.fetch, url)
+            local ok, code, body = pcall(name == "feed" and Secure.get or name == "pair" and Secure.getPair or Drive.fetch, url)
             -- (a crash could quote the address, which holds the key)
             if ok and code == 200 then out[name] = body
             else out[name .. "_error"] = ok and tostring(code or body) or "failed" end
@@ -483,7 +491,7 @@ function Brief.accept(res, now)
         Brief.feed_got = now
         changed = true
     elseif res.feed then logger.warn("Pixel/Brief: the feed's answer isn't one of ours; check its key") end
-    if changed then cache():flush() end
+    if changed then save() end
     for k, v in pairs(res) do
         if k:match("_error$") then logger.warn("Pixel/Brief:", k, v) end
     end
@@ -506,6 +514,7 @@ end
 function Brief.refresh(changed)
     local UIManager = require("ui/uimanager")
     on_change = changed
+    Brief.forgetOld()
     UIManager:unschedule(attempt)
     for _, s in ipairs(Brief.ATTEMPTS) do UIManager:scheduleIn(s, attempt) end
 end
@@ -513,7 +522,11 @@ end
 --- Going to sleep: nothing may be left running.
 function Brief.stop()
     require("ui/uimanager"):unschedule(attempt)
-    -- Messages older than a day don't stay on disk either
+    Brief.forgetOld()
+end
+
+--- Messages older than a day don't stay on disk either.
+function Brief.forgetOld()
     local feed, now = cache():readSetting("feed"), os.time()
     if not feed then return end
     local left = {}
@@ -523,7 +536,7 @@ function Brief.stop()
     if #left < #feed.needs then
         feed.needs = left
         cache():saveSetting("feed", feed)
-        cache():flush()
+        save()
     end
 end
 

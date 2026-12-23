@@ -83,9 +83,10 @@ assert(/^[0-9a-f]{32}$/.test(keys.kindle) && /^[0-9a-f]{32}$/.test(keys.phone) &
 assert.strictEqual(redeem(code()).error, 'expired');
 // Five wrong tries, or ten minutes, and it's gone, even for the right code
 ctx.pair();
-for (let i = 0; i < 5; i++) assert.strictEqual(redeem('x' + i).error, 'code');
+for (let i = 0; i < 5; i++) assert.strictEqual(redeem('0000000' + i).error, 'code');
 assert.strictEqual(redeem(code()).error, 'expired');
 ctx.pair();
+for (let i = 0; i < 9; i++) assert.strictEqual(redeem('junk' + i).error, 'code'); // not a try
 g.now += 601;
 assert.strictEqual(redeem(code()).error, 'expired');
 assert.strictEqual(g.props.KINDLE_KEY, keys.kindle); // failed tries change nothing

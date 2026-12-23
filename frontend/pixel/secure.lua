@@ -96,28 +96,49 @@ function Secure.readCode(code)
     return { host = number(1) .. "." .. number(9), secret = code }
 end
 
+-- One request, straight to the server: through a proxy LuaSocket would send it, key and
+-- all, without TLS. No more than `limit` bytes come back.
+local function request(url, limit, t)
+    local http, socketutil = require("socket.http"), require("socketutil")
+    local body, size = {}, 0
+    t.url, t.method, t.redirect = url, "GET", false
+    t.headers = { ["user-agent"] = "KOReader-Pixel" }
+    t.sink = function(chunk)
+        size = size + #(chunk or "")
+        if size > limit then return nil, "too long" end
+        if chunk then table.insert(body, chunk) end
+        return 1
+    end
+    local proxy = http.PROXY
+    http.PROXY = nil
+    socketutil:set_timeout(15, 60)
+    local ok, one, code, headers = pcall(http.request, t)
+    socketutil:reset_timeout()
+    http.PROXY = proxy
+    if not ok or not one then return nil end -- (the reason could quote the address)
+    return code, table.concat(body), headers
+end
+
 --- GET an https address at Google, following only redirects that stay there.
 -- Refuses to go on without a list of trusted certificates. Returns code, body.
 function Secure.get(url)
-    local http, socket = require("socket.http"), require("socket")
-    local socketutil = require("socketutil")
     local cafile = require("ssl").get_system_ca()
     if not cafile then return nil, "no trusted certificates" end
     for _ = 1, 4 do
         local host = url:match("^https://([%w%.%-]+)/")
         if not Secure.HOSTS[host or ""] then return nil, "unexpected address" end
-        local body = {}
-        socketutil:set_timeout(15, 60)
-        local code, headers = socket.skip(1, http.request{
-            url = url, method = "GET", redirect = false, verify = "peer", cafile = cafile,
-            headers = { ["user-agent"] = "KOReader-Pixel" }, sink = socketutil.table_sink(body),
-        })
-        socketutil:reset_timeout()
-        if headers == nil then return nil, "no connection" end -- (the reason could quote the address)
-        if code < 300 or code >= 400 then return code, table.concat(body) end
+        local code, body, headers = request(url, 256 * 1024, { verify = "peer", cafile = cafile })
+        if not code then return nil, "no connection" end
+        if code < 300 or code >= 400 then return code, body end
         url = headers.location or ""
     end
     return nil, "too many redirects"
+end
+
+--- Fetch the phone's sealed answer. It comes from the phone itself or not at all.
+function Secure.getPair(url)
+    if not url:match("^http://%d+%.%d+%.%d+%.%d+:" .. Secure.PORT .. "/pair$") then return nil, "unexpected address" end
+    return request(url, 8 * 1024, {})
 end
 
 return Secure

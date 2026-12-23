@@ -20,6 +20,8 @@ data class Snapshot(val waiting: Int, val needs: List<Sealed>) {
     companion object {
         const val MAX_NEEDS = 10
         const val KEEP = 24 * 3600L
+        /** Invisible characters that can turn text around; the one inside emoji stays. */
+        private val ODD = Regex("[\\p{Cf}&&[^\\u200D]]")
         private const val BLOCK = 256
 
         fun of(sorted: List<Pair<Note, Verdict>>, sealKey: ByteArray, now: Long) = Snapshot(
@@ -48,7 +50,7 @@ data class Snapshot(val waiting: Int, val needs: List<Sealed>) {
 
         /** Counts whole characters, so an emoji is never split. */
         fun cut(s: String, max: Int): String {
-            val clean = s.replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim()
+            val clean = s.replace(ODD, "").replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim()
             if (clean.codePointCount(0, clean.length) <= max) return clean
             return clean.substring(0, clean.offsetByCodePoints(0, max - 1)) + "…"
         }

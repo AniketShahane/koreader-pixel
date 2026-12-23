@@ -47,6 +47,7 @@ import app.quiet.data.Prefs
 import app.quiet.domain.Choices
 import app.quiet.domain.Kind
 import app.quiet.domain.Note
+import app.quiet.domain.Rules
 import app.quiet.domain.Snapshot
 import kotlinx.coroutines.delay
 
@@ -56,7 +57,7 @@ interface Actions {
     fun allowBackground() {}
     fun connectGoogle(address: String, code: String) {}
     fun startPairing() {}
-    fun stopPairing() {}
+    fun stopPairing(connected: Boolean) {}
     fun setClaude(key: String?, on: Boolean, model: String) {}
     fun choose(c: Choices) {}
     fun sendNow() {}
@@ -172,11 +173,11 @@ private fun Sorting(state: State, actions: Actions) {
     Title("What just came in")
     Body("Tap one to change what happens next time.", color = c.grey)
     var open by remember { mutableStateOf<String?>(null) }
-    val list = state.sorted.filter { it.second.kind != Kind.DROP }.take(30)
+    val list = state.sorted.filter { it.second.kind != Kind.DROP || it.second.why == Rules.CODE }.take(30)
     if (list.isEmpty()) Body("No notifications right now.")
     list.forEach { (n, v) ->
         Column(Modifier.fillMaxWidth().clickable { open = if (open == n.key) null else n.key }.padding(vertical = 2.dp), Arrangement.spacedBy(4.dp)) {
-            Line(n, if (v.kind == Kind.SHOW) "● Kindle" else "○ waits")
+            Line(n, when (v.kind) { Kind.SHOW -> "● Kindle"; Kind.DROP -> "× private"; else -> "○ waits" })
             Body(v.why, color = c.grey, size = 13.sp)
             if (open == n.key) Column(Modifier.padding(top = 8.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp)) {
                 if (n.person) Toggle("Always show ${n.who}", ch.stars.any { it.equals(n.who.trim(), true) }) { on ->
@@ -273,7 +274,7 @@ private fun Setup(state: State, actions: Actions, clock: () -> Long) {
     Step(4, "Connect Kindle", state.kindle) { Kindle(state, actions, clock) }
     Step(5, "Ask Claude (optional)", state.claudeOn) { AskClaude(state, actions) }
     var sure by rememberSaveable { mutableStateOf(false) }
-    Body("Selling this phone, or starting over? This clears your Kindle's list and forgets every key.", color = c.grey, size = 13.sp)
+    Body("Selling this phone, or starting over? This clears your Kindle's list and forgets every key. If a device is lost, run disconnectAll in the Google script too.", color = c.grey, size = 13.sp)
     Button(if (sure) "Tap again to disconnect" else "Disconnect everything", solid = false) {
         if (sure) actions.forget()
         sure = !sure
@@ -289,15 +290,14 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
             Body(if (state.kindle) "Connected." else "Your Kindle and phone must be on the same Wi-Fi.")
             Button(if (state.busy) "One moment…" else if (state.kindle) "Show a new code" else "Show code", solid = !state.kindle, enabled = !state.busy, onClick = actions::startPairing)
         }
-        p.fetched -> {
-            Body("The code was picked up. Your Kindle says Connected if it was typed right.")
-            Button("Done", onClick = actions::stopPairing)
-        }
         else -> {
             var now by remember { mutableLongStateOf(clock()) }
             LaunchedEffect(p.code) { while (true) { delay(1000); now = clock() } }
             val view = LocalView.current
-            DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+            DisposableEffect(Unit) {
+                view.keepScreenOn = true
+                onDispose { view.keepScreenOn = false; actions.stopPairing(connected = false) } // another tab ends it too
+            }
             Body("On your Kindle, press power, tap TYPE THE CODE, and enter:")
             val pretty = PairCode.pretty(p.code)
             Box(Modifier.fillMaxWidth().clip(Notched()).background(c.ink).padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
@@ -305,7 +305,8 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
             }
             val left = (p.until - now).coerceAtLeast(0)
             Body("Works for %d:%02d more, while this screen is open.".format(left / 60, left % 60), color = c.grey, size = 13.sp)
-            Button("Cancel", solid = false, onClick = actions::stopPairing)
+            Button("My Kindle says Connected") { actions.stopPairing(connected = true) }
+            Button("Cancel", solid = false) { actions.stopPairing(connected = false) }
         }
     }
 }
@@ -314,7 +315,7 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
 private fun AskClaude(state: State, actions: Actions) {
     val key = remember { TextFieldState() }
     Body("The phone decides most messages itself. For unclear ones it can ask Claude: does this need an answer today?")
-    Body("Claude sees the text without the sender's name, numbers, links or addresses. Login codes and anything about money are never sent.", color = c.grey, size = 13.sp)
+    Body("Claude sees the text without the sender's name, numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
         Toggle("Ask Claude", state.claudeOn) { actions.setClaude(null, it, state.model) }
         Toggle("Use Haiku, about 40 times cheaper than Opus", state.model == Claude.HAIKU) { actions.setClaude(null, state.claudeOn, if (it) Claude.HAIKU else Claude.OPUS) }

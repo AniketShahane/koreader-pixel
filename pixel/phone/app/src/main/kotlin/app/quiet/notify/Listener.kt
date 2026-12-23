@@ -4,6 +4,8 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.res.Resources
+import android.os.Process
+import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
@@ -51,6 +53,7 @@ class Listener : NotificationListenerService() {
     }.getOrNull()
 
     private fun note(sbn: StatusBarNotification, ranking: RankingMap): Note? = runCatching {
+        if (sbn.user != Process.myUserHandle()) return@runCatching null // a work profile keeps its messages
         val n = sbn.notification
         val rank = Ranking().takeIf { ranking.getRanking(sbn.key, it) }
         val chat = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
@@ -61,7 +64,7 @@ class Listener : NotificationListenerService() {
         val text = if (last == null) plain else chat.messages.takeLastWhile { it.person?.name?.toString() == last.person?.name?.toString() }
             .takeLast(5).joinToString("\n") { it.text?.toString().orEmpty() }
         val answered = last != null && chat.messages.last().person == null // your own reply came last
-        val sms = n.category == Notification.CATEGORY_MESSAGE
+        val message = n.category == Notification.CATEGORY_MESSAGE
         Note(
             key = sbn.key,
             pkg = sbn.packageName,
@@ -70,12 +73,13 @@ class Listener : NotificationListenerService() {
             text = text.ifBlank { plain },
             at = (last?.timestamp?.takeIf { it > 0 } ?: sbn.postTime) / 1000,
             group = if (chat?.isGroupConversation == true) (chat.conversationTitle?.toString() ?: title).ifBlank { "Group" } else null,
-            person = last != null || sms,
+            person = last != null || message,
             category = n.category,
             priority = rank?.channel?.isImportantConversation == true,
             silent = (rank?.importance ?: DEFAULT) < DEFAULT,
             background = sbn.isOngoing || answered || sbn.packageName == packageName || n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
-            hidden = HIDDEN.any { plain == it || text == it },
+            sms = sbn.packageName == Telephony.Sms.getDefaultSmsPackage(this),
+            hidden = n.visibility == Notification.VISIBILITY_SECRET || HIDDEN.any { plain == it || text == it },
         )
     }.getOrNull()
 

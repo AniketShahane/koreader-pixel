@@ -14,7 +14,8 @@ data class Note(
     val priority: Boolean = false, // a conversation you marked as priority in Android
     val silent: Boolean = false,
     val background: Boolean = false, // ongoing, a summary of others, or our own
-    val hidden: Boolean = false,   // Android hid the text because it holds a code
+    val sms: Boolean = false,      // companies send codes this way too
+    val hidden: Boolean = false,   // Android or the app itself marked it as secret
 )
 
 enum class Kind { SHOW, COUNT, DROP, ASK }
@@ -30,14 +31,36 @@ data class Choices(
 )
 
 object Rules {
+    const val CODE = "May hold a login code: stays on this phone"
+
     private fun words(vararg w: String) = Regex("\\b(" + w.joinToString("|") + ")\\b", RegexOption.IGNORE_CASE)
 
-    private val CODE = listOf(
-        Regex("(?i)\\b(one[- ]?time|verification|security|log[- ]?in|sign[- ]?in|access|auth\\w*|confirmation|2fa|two[- ]factor)\\b.{0,40}\\b(code|pin|password|passcode|token)\\b"),
-        Regex("(?i)\\b(code|pin|otp|passcode|password|token)\\b\\D{0,25}\\b[A-Z]?-?\\d[\\d -]{2,9}\\b"),
-        Regex("(?i)\\b\\d{3,4}[- ]?\\d{0,4}\\b.{0,30}\\b(is your|code|otp|passcode)\\b"),
-        Regex("(?i)\\botp\\b|\\b(password|passcode) (reset|is)\\b|\\breset (your|the) password\\b"),
+    /** 482913, 482 913, 482-913, G-482913, 9F3K-22LM */
+    private val TOKEN = Regex("(?<![\\w.,:/$€£₹#-])(?:[A-Z]{1,3}-)?(?:\\d{4,8}|\\d{2,4}(?:[ -]\\d{2,4}){1,3}|(?=[A-Z0-9-]*\\d)[A-Z0-9]{3,6}(?:-[A-Z0-9]{3,6}){1,2}|(?=[A-Z]*\\d)(?=\\d*[A-Z])[A-Z0-9]{5,8})(?![\\w%]|[.,:/]\\d)")
+    private val YEAR = Regex("(19|20)\\d\\d")
+
+    /** Next to one of these a token is a login code, whoever sent it. In a few languages. */
+    private val CODE_WORD = Regex("(?i)code|c[oó]digo|codice|\\bkod|код|验证|驗證|認証|인증|\\bpin\\b|\\botp\\b|\\b[2m]fa\\b|two[- ](factor|step)|passw|passcode|passphrase|verif|vérif|authent|" +
+        "(sign|log|logging|signing)[- ]?in|access key|\\btokens?\\b|(don'?t|do not|never) share|one[- ]?time|security (number|key)|best[äa]tig|контрол")
+    /** And next to one of these when no friend would write it. */
+    private val CODE_HINT = Regex("(?i)\\b(enter|use|type|confirm\\w*|expires?|valid for|minutes)\\b")
+    private val SECRET = listOf(
+        Regex("(?i)\\b(your|the|my|new) [\\w ]{0,20}(password|passcode|pin|otp|pw|pwd)\\b[\\s\\S]{0,12}\\S"),
+        Regex("(?i)\\b(password|passcode|pwd|pw|otp)s?\\s*(is|:|=)"),
+        Regex("(?i)(reset|change|forgot)[\\s\\S]{0,20}password"),
+        Regex("(?i)(sign|log)[- ]?in[\\s\\S]{0,200}https?://|https?://\\S*(magic|verify|token|login|signin|auth|reset)"),
+        Regex("(?i)\\b(one[- ]?time|verification|security|authentication|access|login|log[- ]in|sign[- ]in)\\b[\\s\\S]{0,40}\\b(codes?|pins?|passwords?|passcodes?|tokens?)\\b"),
     )
+
+    /** Better one message too few on the Kindle than one code. */
+    fun holdsCode(who: String, text: String, friend: Boolean): Boolean {
+        val all = "$who $text"
+        if (SECRET.any { it.containsMatchIn(all) }) return true
+        if (TOKEN.findAll(text).none { !YEAR.matches(it.value) }) return false
+        val stranger = who.none(Char::isLetter) // a bare number wrote this
+        return stranger || CODE_WORD.containsMatchIn(all) || !friend && CODE_HINT.containsMatchIn(all)
+    }
+
     private val DANGER = words("fraud\\w*", "suspicious", "unusual", "unauthori[sz]ed", "declined", "was this you",
         "did you (make|try|attempt)", "not you", "overdrawn", "locked", "blocked", "new (device|sign[- ]?in|log[- ]?in)")
     private val MONEY = Regex("(?i)[$£€₹]\\s?\\d|\\b(bank|banking|card|account|payment|paid|transaction|charged|debit\\w*|credit\\w*|balance|transfer\\w*|deposit\\w*|invoice|refund|iban|ssn|social security|paypal|venmo|zelle)\\b")
@@ -56,12 +79,14 @@ object Rules {
     /** Long enough for everything that is sent on (see [Snapshot]), short enough for the patterns. */
     private fun Note.all() = who.take(100) + " " + text.take(1000)
 
+    private fun Note.code() = holdsCode(who.take(100), text.take(1000), friend = person && !sms)
+
     fun sort(n: Note, c: Choices): Verdict {
         val all = n.all()
         fun show(why: String) = Verdict(Kind.SHOW, why)
         fun count(why: String) = Verdict(Kind.COUNT, why)
         // Codes first: nothing below, not even your own choices, may send one anywhere
-        if (n.hidden || CODE.any { it.containsMatchIn(all) }) return Verdict(Kind.DROP, "Login code, never sent")
+        if (n.hidden || n.code()) return Verdict(Kind.DROP, CODE)
         if (n.background || n.category in BACKGROUND || n.who.isBlank()) return Verdict(Kind.DROP, "Not a message")
         if (n.pkg in c.never) return count("You turned this app off")
         if (c.stars.any { it.equals(n.who.trim(), ignoreCase = true) }) return show("A person you chose")
@@ -91,11 +116,15 @@ object Rules {
     fun withoutClaude(n: Note, asked: Verdict) =
         if (n.person && n.group == null) Verdict(Kind.SHOW, asked.why) else Verdict(Kind.COUNT, "Can wait")
 
-    /** Money, passwords and health never go to Claude, whoever wrote them. */
-    private val PRIVATE = words("password", "passcode", "pin", "code", "passport", "licen[cs]e number", "diagnos\\w*", "prescription", "test results?")
+    /** Money, health and secrets are kept from Claude as well as a list of words can. */
+    private val PRIVATE = Regex("(?i)\\b(passport|licen[cs]e|password\\w*|passcode\\w*|pin|pwd?|pass(es)? (is|are)|codes?|secret\\w*|private\\w*|confidential|(don'?t|do not) tell|between us|" +
+        "owe[sd]?|owing|dollars?|bucks|euros?|pounds?|quid|rupees?|cash|money|pay|pays|payday|salary|wages?|rent|mortgage|loans?|debts?|tax(es)?|price|wire|loaned|lend|lent|borrow\\w*|broke|bankrupt\\w*|fired|laid off|insurance|" +
+        "doctor\\w*|dr|nurse|clinic\\w*|hospital\\w*|surger\\w*|surgeon|operation|therap\\w*|psych\\w*|counsel\\w*|diagnos\\w*|prescri\\w*|medic\\w*|meds|pills?|dose|drugs?|symptoms?|sick\\w*|ill|illness|disease|infect\\w*|" +
+        "cancer|tumou?r|biops\\w*|chemo\\w*|scan|x-?ray|mri|ultrasound|blood|positive|negative|hiv|std|sti|covid|pregnan\\w*|miscarr\\w*|abort\\w*|period|ivf|birth control|condoms?|sex\\w*|" +
+        "depress\\w*|anti-?depress\\w*|anxi\\w*|panic|suicid\\w*|self[- ]harm|rehab|sober|drunk|addict\\w*|overdos\\w*|died|dead|death|funeral|" +
+        "lawyer|attorney|court|police|arrest\\w*|divorc\\w*|custody|visa|immigration|test(s|ed)?|results?|appointment)\\b|\\d\\s?[$€£₹]")
     fun mayAskClaude(n: Note): Boolean {
         val all = n.all()
-        return !n.hidden && !MONEY_APP.containsMatchIn(n.pkg) && !MONEY.containsMatchIn(all) &&
-            !PRIVATE.containsMatchIn(all) && CODE.none { it.containsMatchIn(all) }
+        return n.person && !n.hidden && !n.code() && !MONEY_APP.containsMatchIn(n.pkg) && !MONEY.containsMatchIn(all) && !PRIVATE.containsMatchIn(all)
     }
 }

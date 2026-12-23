@@ -15,7 +15,7 @@ import java.time.Duration
 class Claude(key: String, private val model: String, baseUrl: String? = null) : AutoCloseable {
     private val client = AnthropicOkHttpClient.builder().apiKey(key)
         .apply { baseUrl?.let(::baseUrl) }
-        .timeout(Duration.ofSeconds(25)).maxRetries(1).build()
+        .timeout(Duration.ofSeconds(25)).maxRetries(0).build()
 
     /** Null when there's no usable answer. */
     fun needsYou(n: Note): Boolean? {

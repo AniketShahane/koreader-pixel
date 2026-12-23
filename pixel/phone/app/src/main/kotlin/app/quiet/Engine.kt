@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,7 +37,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.Inet4Address
 
-data class Pairing(val code: String, val until: Long, val fetched: Boolean = false)
+data class Pairing(val code: String, val until: Long)
 
 /** Everything the screens show. It lives in memory only. */
 data class State(
@@ -207,6 +208,7 @@ class Engine(private val app: Context) {
     }
 
     private var server: PairServer? = null
+    private var pairing: Job? = null
 
     /** Show a code and wait for the Kindle, for five minutes at most. */
     @Synchronized fun startPairing() {
@@ -218,33 +220,33 @@ class Engine(private val app: Context) {
             return
         }
         state.update { it.copy(busy = true, problem = null) }
-        scope.launch {
+        pairing = scope.launch {
             val code = PairCode.make(address.address)
             val feed = JSONObject().put("url", "${k.address}?key=${k.kindle}").put("key", k.seal).toString()
             val answer = PairCode.answer(code, feed)
             val until = now() + PAIR_SECONDS
-            val started = runCatching {
-                PairServer(address, answer, onFetched = {
-                    prefs.kindle = true
-                    state.update { it.copy(pairing = it.pairing?.copy(fetched = true)) }
-                })
-            }.getOrNull()
-            synchronized(this@Engine) { server = started }
-            state.update {
-                if (started == null) it.copy(busy = false, problem = "Couldn't open the connection. Try again in a minute.")
-                else it.copy(busy = false, pairing = Pairing(code, until))
+            synchronized(this@Engine) {
+                if (!isActive) return@launch // the screen was left meanwhile
+                server = try { PairServer(address, answer) } catch (_: IOException) { null }
+                state.update {
+                    if (server == null) it.copy(busy = false, problem = "Couldn't open the connection. Try again in a minute.")
+                    else it.copy(busy = false, pairing = Pairing(code, until))
+                }
             }
-            if (started != null) {
-                delay(PAIR_SECONDS * 1000)
-                synchronized(this@Engine) { if (server === started) stopPairing() }
-            }
+            delay(PAIR_SECONDS * 1000)
+            stopPairing()
         }
     }
 
-    @Synchronized fun stopPairing() {
+    /** [connected] when you say the Kindle does. Only you can see that. */
+    @Synchronized fun stopPairing(connected: Boolean = false) {
+        if (connected) prefs.kindle = true
+        val job = pairing ?: return
+        pairing = null
         server?.close()
         server = null
-        state.update { it.copy(pairing = null) }
+        state.update { it.copy(pairing = null, busy = false) }
+        job.cancel()
         publish()
     }
 

@@ -45,7 +45,10 @@ function setup() {
   pair();
 }
 
-/** Run this to connect a phone. Whatever was connected before stops working. */
+/**
+ * Run this to connect a phone. Once it is connected, the one before stops working.
+ * Lost a phone? Then run disconnectAll, which works at once.
+ */
 function pair() {
   // Eight digits from a random UUID, without favouring any of them
   const code = String(parseInt(newKey_().slice(0, 12), 16) % 100000000).padStart(8, '0');
@@ -96,6 +99,9 @@ function doGet(e) {
 
 /** The phone trades the code from pair() for new keys, once. */
 function redeem_(code, now) {
+  // Strangers get no further than this, so they can't hold the lock or fill the storage
+  if (!/^\d{8}$/.test(String(code))) return { error: 'code' };
+  if (!PropertiesService.getScriptProperties().getProperty('pairing')) return { error: 'expired' };
   return withLock_(() => {
     const props = PropertiesService.getScriptProperties();
     const p = parse_(props.getProperty('pairing'));

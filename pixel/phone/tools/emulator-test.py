@@ -68,7 +68,8 @@ tap("Sorting", scroll=False)
 expect("Parcel")
 expect("Delivery today")
 expect("Promotion")
-if "482913" in words() or "LOGIN" in words():
+expect("stays on this phone")
+if "482913" in words():
     raise SystemExit("the login code is on the screen")
 print("ok: the login code is nowhere")
 tap("Setup", scroll=False)

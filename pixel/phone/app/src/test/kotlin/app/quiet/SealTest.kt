@@ -58,16 +58,16 @@ class SealTest {
         assertNotEquals(code, PairCode.make(byteArrayOf(192.toByte(), 168.toByte(), 1, 23)))
         val answer = PairCode.answer(code, feed)
         assertFalse(answer.contains("google"))
-        var fetched = 0
-        PairServer(InetAddress.getLoopbackAddress(), answer, { fetched++ }, port = 0).use { s ->
+        PairServer(InetAddress.getLoopbackAddress(), answer, port = 0).use { s ->
             val c = URL("http://127.0.0.1:${s.port}/pair").openConnection() as HttpURLConnection
             assertEquals(answer, c.inputStream.readBytes().decodeToString())
             assertEquals(404, (URL("http://127.0.0.1:${s.port}/").openConnection() as HttpURLConnection).responseCode)
         }
-        assertEquals(1, fetched)
-        val m = Snapshot.of(show(note(1, "héllo 👋")), key, 100_000).needs[0]
+        val now = System.currentTimeMillis() / 1000
+        val snap = Snapshot.of(show(note(1, "héllo \"👋\"\nthere", now - 60), note(2, "x".repeat(900), now - 90)) + (note(3) to Verdict(Kind.COUNT, "")), key, now)
+        val m = snap.needs[0]
         System.getProperty("vector")?.let {
-            File(it).writeText(JSONObject().put("code", code).put("answer", answer).put("id", m.id).put("at", m.at).put("box", m.box).toString())
+            File(it).writeText(JSONObject().put("code", code).put("answer", answer).put("id", m.id).put("at", m.at).put("box", m.box).put("post", snap.toJson("PK")).toString())
         }
         assertTrue(Base64.getDecoder().decode(m.box).size > 28)
     }

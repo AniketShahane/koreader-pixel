@@ -6,13 +6,14 @@ object Question {
     private val LINK = Regex("(?i)\\b(https?://|www\\.)\\S+|\\b[\\w-]+(\\.[\\w-]+)*\\.[a-z]{2,}(/\\S*)?")
     private val EMAIL = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+")
     private val HANDLE = Regex("(?<!\\w)@\\w+")
+    private val STREET = Regex("(?i)\\b\\d+\\w?\\s+([\\w'.]+\\s+){1,3}(street|st|avenue|ave|road|rd|lane|ln|drive|dr|court|ct|place|pl|boulevard|blvd|way|square|sq|terrace)\\b\\.?")
     private val NUMBER = Regex("[+(]?\\d[\\d\\s().,:/-]*\\d|\\d")
 
     fun mask(n: Note): String {
-        var s = n.text.take(1000).replace(EMAIL, "[email]").replace(LINK, "[link]").replace(HANDLE, "[name]")
+        var s = n.text.take(1000).replace(EMAIL, "[email]").replace(LINK, "[link]").replace(HANDLE, "[name]").replace(STREET, "[address]")
         // The names we know: the sender's and the group's
         val names = (n.who.split(Regex("\\s+")) + n.group.orEmpty().split(Regex("\\s+")))
-            .map { it.trim { c -> !c.isLetter() } }.filter { it.length > 2 }.sortedByDescending { it.length }
+            .map { it.trim { c -> !c.isLetter() } }.filter { it.length > 1 }.sortedByDescending { it.length }
         for (name in names) s = s.replace(Regex("(?i)(?<!\\p{L})" + Regex.escape(name) + "(?!\\p{L})"), "[name]")
         s = s.replace(NUMBER, "[number]").replace(Regex("\\s+"), " ").trim()
         return if (s.length > MAX) s.take(MAX) + "…" else s

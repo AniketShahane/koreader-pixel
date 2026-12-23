@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
             override fun allowBackground() = open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
             override fun connectGoogle(address: String, code: String) = engine.connectGoogle(address, code)
             override fun startPairing() = engine.startPairing()
-            override fun stopPairing() = engine.stopPairing()
+            override fun stopPairing(connected: Boolean) = engine.stopPairing(connected)
             override fun setClaude(key: String?, on: Boolean, model: String) = engine.setClaude(key, on, model)
             override fun choose(c: app.quiet.domain.Choices) = engine.choose(c)
             override fun sendNow() = engine.changed(soon = true)
@@ -58,6 +58,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // A code never outlives the screen it's on
-        if (engine.state.value.pairing != null && !isChangingConfigurations) engine.stopPairing()
+        if (!isChangingConfigurations) engine.stopPairing()
     }
 }
