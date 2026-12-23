@@ -80,12 +80,23 @@ end
 --- Called on every repaint, after any dots played (see transition.lua).
 function Flash.finish(stack, played)
     if not played then return end
-    for _, r in ipairs(stack) do
-        if Flash.mode() == "classic" then
+    if Flash.mode() == "classic" then
+        for _, r in ipairs(stack) do
             if r.mode ~= "full" and not r.mode:find("flash") then r.mode = "flashui" end
-        else
-            r.mode = "partial" -- REAGL: redraws the whole area, no flash
         end
+        return
+    end
+    -- The dots ended on the real page (drawn with GL16), so the repaint's own
+    -- refresh would only redo it. Keep it only when KOReader asked for its periodic
+    -- clean-up (every 6th page and the like): then one REAGL pass, no flash.
+    local clean = false
+    for _, r in ipairs(stack) do
+        if r.mode == "full" or r.mode:find("flash") then clean = true end
+    end
+    if clean then
+        for _, r in ipairs(stack) do r.mode = "partial" end
+    else
+        for i = #stack, 1, -1 do stack[i] = nil end
     end
 end
 
