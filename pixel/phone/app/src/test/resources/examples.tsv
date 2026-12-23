@@ -215,3 +215,31 @@ wait	app:com.google.android.apps.maps	Maps	How was Corner Cafe? Leave a review
 show	app:com.instacart	Instacart	Your shopper has arrived
 wait	app:com.garmin	Garmin	Weekly report is ready
 show	app:com.life360	Life360	Crash detected: Sam may need help
+show	app:com.google.android.apps.tasks	Pick up dry cleaning	Today, 5:00 PM
+show	app:com.google.android.apps.tasks	Call the plumber	My Tasks
+show	app:task	Submit the form	Due now
+wait	app:event	Design review	10:00 – 11:00 AM
+code	app:com.google.android.gm	Google	Your verification code is 482913
+show	app:com.google.android.gm	Lena Ortiz	URGENT: need the signed form before 5\nHi, the office closes at 5 and they need your form.
+show	app:com.google.android.gm	Oakwood School	School closed tomorrow due to snow\nDear parents, all classes are off.
+show	app:com.google.android.gm	Delta Air Lines	Your flight DL 402 has been delayed\nNew departure time 8:45 PM
+show	app:com.google.android.gm	Marcus Hill	Interview moved to today at 2\nSorry for the late notice, does it work?
+show	app:com.google.android.gm	Priya N	Can you send me the slides tonight?\nI present first thing.
+show	app:com.google.android.gm	Dr. Kim's Office	Your appointment tomorrow has been cancelled\nPlease call us to pick a new time.
+show	app:com.google.android.gm	Building management	Water shut off today from 1 PM\nEmergency repair on floor 3.
+show	app:com.google.android.gm	Jon Weiss	Time-sensitive: contract\nThey need an answer right away.
+wait	app:com.google.android.gm	Best Buy	Last chance! Deals end tonight\nShop now.
+wait	app:com.google.android.gm	LinkedIn	You appeared in 9 searches this week\nSee who's looking.
+wait	app:com.google.android.gm	Medium Daily Digest	Why focus matters today\nStories for you
+wait	app:com.google.android.gm	Security Team	URGENT: your account will be suspended today\nVerify now to keep access.
+wait	app:com.google.android.gm	Amazon.com	Your order has shipped\nArriving tomorrow
+wait	app:com.google.android.gm	Rosa Lind	Photos from the trip\nHere they are, no rush.
+wait	app:com.google.android.gm	Jon Weiss	Notes from Monday\nAttached. Comments welcome next week.
+wait	app:com.google.android.gm	GitHub	[repo] Build passed on main\nAll checks have passed.
+wait	app:com.google.android.gm	Calm	Can you sleep better tonight?\nTry it free for 7 days
+wait	app:com.google.android.gm	CEO	Urgent, are you at your desk?\nI need you to buy gift cards today.
+wait	app:com.google.android.gm	Uber Receipts	Your Tuesday trip\nTotal $18.40
+wait	app:com.google.android.gm	Meetup	Tonight: hikers near you\nWant to join?
+wait	app:com.google.android.gm	City Library	Your book is due next Friday\nRenew online.
+wait	app:com.microsoft.office.outlook	HR	Please complete the training by March 3\nIt takes one hour.
+show	app:com.microsoft.office.outlook	Dana Cole	Client call moved up, can you join at 3?\nThey asked for you.

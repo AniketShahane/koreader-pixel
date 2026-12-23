@@ -28,6 +28,7 @@ object Question {
         n.group != null && Rules.isWork(n) -> "a message in a group at work"
         n.group != null -> "a message in a group chat"
         n.person && Rules.isWork(n) -> "a message from one colleague to the reader, at work"
+        Rules.isEmail(n) -> "an email to the reader, the subject first"
         n.person -> "a message from one person to the reader"
         else -> "a notification from an app"
     }
@@ -48,6 +49,7 @@ No, when it's as good tonight as now:
 - updates that only inform, and good news that needs no answer
 - group messages that aren't about something they must do
 - sales, or a stranger who wants something
+- most email: newsletters, receipts, offers that end tonight, and anything that could be a scam. An email is a yes only if someone who knows the reader, or a service they use, needs or changes something today or tomorrow
 
 Read it as a friend who knows both people would. A question mark alone doesn't make it a yes, and a calm message can be one: "you left the stove on" is a yes, "how was your weekend?" is a no. "When can you come?" is a yes if it's about today, a no if it's about the summer. If someone could be in trouble, answer yes. Otherwise, when you're torn, answer no: every needless yes teaches them to ignore the next one.
 

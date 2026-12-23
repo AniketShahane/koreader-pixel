@@ -44,6 +44,7 @@ data class Choices(
 }
 
 object Rules {
+    const val TASK = "task"
     const val CODE = "May hold a login code: stays on this phone"
 
     private fun words(vararg w: String) = Regex("\\b(" + w.joinToString("|") + ")\\b", RegexOption.IGNORE_CASE)
@@ -127,7 +128,18 @@ object Rules {
     private val NOISE = setOf("promo", "social", "recommendation")
     private val REMINDER = setOf("alarm", "event", "reminder")
     private val EMAIL_APP = Regex("(?i)android\\.gm$|outlook|mail|superhuman|\\.k9|readdle\\.spark")
+    /** The start of an email: the subject and the first lines. */
+    private const val SUBJECT = 300
+    private val EMAIL_URGENT = words("urgent\\w*", "asap", "as soon as possible", "immediate(ly)?", "time[- ]sensitive", "emergency", "call me", "right away",
+        "(action|response|reply|signature|approval) (is )?(required|needed)( by)? (today|tonight|tomorrow|now)", "(due|deadline|respond|reply|expires?)( is| by)? (today|tonight|tomorrow)",
+        "(closed|closing|closes|dismissal|cancell?ed|moved|rescheduled|delayed|postponed)\\b.{0,40}\\b(today|tonight|tomorrow|this (morning|afternoon|evening))", "(today|tonight|tomorrow)('s)?\\b.{0,40}\\b(is |has been |was )?(closed|cancell?ed|moved|rescheduled|delayed|postponed)")
+    /** Sent to thousands: its hurry isn't yours. */
+    private val BULK = words("unsubscribe", "view (this |it )?(email )?(in|online)( your)? ?(browser)?", "newsletter", "digest", "webinar", "last chance", "(ends?|ending) (today|tonight|tomorrow|soon|in \\d+)", "(hours?|days?) (left|only)", "don'?t miss", "hurry", "shop", "new arrivals", "survey", "exclusive", "early access", "free", "tickets? (on sale|available)", "register now", "sign up", "subscribe\\w*", "upgrade")
+    /** What scam emails say. A real one comes from the bank's own app too. */
+    private val SCAM = words("accounts?", "suspend\\w*", "verify", "verification", "prize", "winner", "won", "gift cards?", "crypto", "bitcoin", "wire", "invoice", "customs", "package", "parcel", "inherit\\w*", "irs", "tax refund", "storage (is )?(almost )?full", "antivirus", "wallet", "log ?in", "sign ?in")
+    private val TASKS = Regex("(?i)^com\\.google\\.android\\.apps\\.tasks$")
     private val WORK_APP = Regex("(?i)slack|microsoft\\.teams|apps\\.dynamite|webex|mattermost|rocket\\.chat|zoom|discord|asana|jira|atlassian|linear|github|gitlab|figma|trello|basecamp")
+    fun isEmail(n: Note) = n.category == "email" || EMAIL_APP.containsMatchIn(n.pkg)
     fun isWork(n: Note) = WORK_APP.containsMatchIn(n.pkg)
     private val SPAM_CALL = words("spam", "scam", "telemarket\\w*", "robocall", "fraud risk")
 
@@ -152,7 +164,7 @@ object Rules {
 
         // Then what you chose
         if (n.pkg in c.never) return count("You turned this app off")
-        if (n.person && c.canWait(n.who)) return count("A person you let wait")
+        if ((n.person || isEmail(n)) && c.canWait(n.who)) return count("A person you let wait")
         if (c.isStar(n.who)) return show("A person you chose")
         if (n.priority) return show("Priority conversation")
         if (n.pkg in c.always) return show("You always want this app")
@@ -160,9 +172,10 @@ object Rules {
         if (n.category == "missed_call") return if (SPAM_CALL.containsMatchIn(all)) count("Likely a spam call") else show("Missed call")
         if (n.silent) return count("Silent notification")
         if (n.category in NOISE) return count("Promotion or social")
+        // You asked to be told at this very moment. (Events are on the Kindle's calendar already.)
+        if (TASKS.containsMatchIn(n.pkg) || n.category == TASK) return show("Your reminder")
         if (n.category in REMINDER) return count("Reminder")
-        // Anyone can write anything in an email, and a real warning comes another way too
-        if (n.category == "email" || EMAIL_APP.containsMatchIn(n.pkg)) return count("Email can wait")
+        if (isEmail(n)) return email(n)
 
         val link = LINK.containsMatchIn(all)
         val danger = DANGER.containsMatchIn(all)
@@ -191,6 +204,18 @@ object Rules {
         return ask("Message to you")
     }
 
+    /** Most email can wait, and anyone can call theirs urgent. */
+    private fun email(n: Note): Verdict {
+        val t = n.who.take(100) + " " + n.text.take(SUBJECT)
+        return when {
+            PROMO.containsMatchIn(n.all()) || BULK.containsMatchIn(n.all()) -> Verdict(Kind.COUNT, "Newsletter or offer")
+            SCAM.containsMatchIn(t) || MONEY.containsMatchIn(t) -> Verdict(Kind.COUNT, "Email about an account or money")
+            SAFETY.containsMatchIn(t) || EMERGENCY.containsMatchIn(t) || TRAVEL.containsMatchIn(t) || EMAIL_URGENT.containsMatchIn(t) -> ask("Urgent email")
+            (REQUEST.containsMatchIn(t) || CHANGE.containsMatchIn(t) || "?" in t) && SOON.containsMatchIn(t) -> ask("Email about today")
+            else -> Verdict(Kind.COUNT, "Email can wait")
+        }
+    }
+
     private fun ask(why: String) = Verdict(Kind.ASK, why)
 
     /** When Claude is off, unreachable, or isn't allowed to see it. */
@@ -200,7 +225,7 @@ object Rules {
         val soon = SOON.containsMatchIn(t)
         fun show(why: String) = Verdict(Kind.SHOW, why)
         return when {
-            asked.why == "Sounds like an emergency" -> show(asked.why)
+            asked.why == "Sounds like an emergency" || isEmail(n) -> show(asked.why)
             n.group != null -> if (asked.why == "Mentions you" && (wants || soon || "?" in t)) show(asked.why) else Verdict(Kind.COUNT, "Group chat")
             SERIOUS.containsMatchIn(t) -> show("Sounds serious")
             CHANGE.containsMatchIn(t) -> show("A plan changes")
@@ -231,6 +256,6 @@ object Rules {
         "lawyer|attorney|court|police|arrest\\w*|divorc\\w*|custody|visa|immigration|test(s|ed)?|results?|appointment)\\b|\\d\\s?[$€£₹]")
     fun mayAskClaude(n: Note): Boolean {
         val all = n.all()
-        return n.person && !n.hidden && !n.code() && !MONEY_APP.containsMatchIn(n.pkg) && !MONEY.containsMatchIn(all) && !PRIVATE.containsMatchIn(all)
+        return (n.person || isEmail(n)) && !n.hidden && !n.code() && !MONEY_APP.containsMatchIn(n.pkg) && !MONEY.containsMatchIn(all) && !PRIVATE.containsMatchIn(all)
     }
 }

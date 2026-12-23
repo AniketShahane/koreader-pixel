@@ -212,7 +212,7 @@ private fun Sorting(state: State, actions: Actions) {
             Line(n, when (v.kind) { Kind.SHOW -> "● Kindle"; Kind.DROP -> "× private"; else -> "○ waits" })
             Body(v.why, color = c.grey, size = 13.sp)
             if (open == n.key) Column(Modifier.padding(top = 8.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp)) {
-                NextTime(if (n.person) n.who else null, n.pkg, n.app, ch, actions)
+                NextTime(if (n.person || Rules.isEmail(n)) n.who else null, n.pkg, n.app, ch, actions)
             }
         }
     }
@@ -438,7 +438,7 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
 @Composable
 private fun AskClaude(state: State, actions: Actions) {
     val key = remember { TextFieldState() }
-    Body("The phone decides most messages itself. For unclear ones it can ask Claude: would you regret seeing this three hours late?")
+    Body("The phone decides most messages itself. For unclear ones, and emails that sound urgent, it can ask Claude: would you regret seeing this three hours late?")
     Body("Claude sees the text, the hour and the weekday, but not the sender's name, phone numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
         Toggle("Ask Claude", state.claudeOn) { actions.setClaude(null, it, state.model) }

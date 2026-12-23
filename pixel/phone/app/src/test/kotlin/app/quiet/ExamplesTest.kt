@@ -29,7 +29,7 @@ class ExamplesTest {
         val lines = javaClass.getResource("/examples.tsv")!!.readText().lines().filter { it.isNotBlank() && !it.startsWith("#") }
         for (l in lines) {
             val (want, how, who, text) = l.split("\t")
-            val n = note(how, who, text)
+            val n = note(how, who, text.replace("\\n", "\n"))
             val first = Rules.sort(n, me)
             if (first.kind == Kind.ASK) asks++
             val v = if (first.kind == Kind.ASK) Rules.withoutClaude(n, first) else first

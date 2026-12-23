@@ -33,7 +33,7 @@ object Diary {
 
     /** Null for what isn't a message at all. Of a possible login code only the app's name is kept: not a word, not who, not even a fingerprint of the text. */
     fun entry(n: Note, v: Verdict): Entry? = when {
-        v.kind != Kind.DROP -> Entry(id(n), n.at, n.pkg, Snapshot.cut(n.app, 40), Snapshot.cut(if (n.group == null) n.who else "${n.who}, ${n.group}", 80), Snapshot.cut(n.text, TEXT), n.person, v.kind, v.why)
+        v.kind != Kind.DROP -> Entry(id(n), n.at, n.pkg, Snapshot.cut(n.app, 40), Snapshot.cut(if (n.group == null) n.who else "${n.who}, ${n.group}", 80), Snapshot.cut(n.text, TEXT), n.person || Rules.isEmail(n), v.kind, v.why)
         v.why == Rules.CODE -> Entry(hash("${n.key}|${n.at}"), n.at, n.pkg, Snapshot.cut(n.app, 40), "", "", false, v.kind, v.why)
         else -> null
     }
