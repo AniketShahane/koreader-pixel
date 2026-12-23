@@ -2,20 +2,23 @@
 The dashboard: what you see when you press power, before the book.
 
     9:42            (mountains under the sky as it is now, in dots)
-    WED 23 DEC                41° CLEAR, RAIN AT 2 PM
-    NEEDS YOU ................... 14 OTHERS CAN WAIT
-    MAYA  MESSAGES                             12 MIN
-    Can you call me before 11? It's about the flat.
-    TODAY ...........................................
-    11:00  DENTIST                          IN 1 H 18
-    READING LIST ....................... 3 OF 16 READ
-    Species Have Blurry Boundaries     [SAVE AS BOOK]
-    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓
+    WED 23 DEC                          (sun) 41°  (rain) 2 PM
+    +------------------------------------------------+
+    | (bell) 2 NEED YOU                  14 CAN WAIT |
+    | [logo] MAYA                             12 MIN |
+    |        Can you call me before 11?              |
+    +------------------------------------------------+
+    +-----------------------++-----------------------+
+    | (calendar) TODAY      || (page) READING LIST   |
+    | DENTIST               || SPECIES HAVE BLURRY   |
+    | 11:00  IN 1 H 18      || BOUNDARIES   [SAVE]   |
+    +-----------------------++-----------------------+
     ▓[cover]  MOBY DICK
-    ▓         ●●●●●●·········· 38%            LIBRARY
+    ▓         ●●●●●●·········· 38%             (shelf)
 
-Messages lead, and set the size of everything: few messages are set large, many
-are set small, and whatever height they leave goes to the book at the bottom.
+Every subject has its own box. Text always has the same small size: more room means
+more lines of a message, and what's left goes to the book. If not all messages fit, a
+tap on the bell's line shows them all.
 Tap the sky for the next 12 hours. It's painted from saved data right away; fresh
 data replaces it when Wi-Fi is up (see pixel/brief.lua). All sizes are in design
 px on a 618 px wide screen.
@@ -28,6 +31,7 @@ local Device = require("device")
 local Font = require("ui/font")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
+local Glyphs = require("pixel/glyphs")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Paint = require("pixel/paint")
 local Reads = require("pixel/reads")
@@ -44,21 +48,22 @@ local floor, max, min = math.floor, math.max, math.min
 local DESIGN_W = 618
 local GREY = Theme.muted
 local PALE = Blitbuffer.Color8(0xBB) -- second-rank text on black
-local SIDE = 26      -- margin left and right
-local ART = 104      -- height of the panorama
-local HEAD = 136     -- the panorama and the line of words under it
-local RULE = 26      -- a dotted rule with its words
-local BOOK_MIN, BOOK_MAX = 98, 330 -- height of the book at the bottom
+local SIDE = 18      -- margin left and right
+local ART = 86       -- height of the panorama
+local HEAD = 118     -- the panorama and the line of words under it
+local RULE = 26      -- a line of words
+local GAP = 10       -- between the areas
+local PAD = 13       -- inside an area
+local BOOK_MIN, BOOK_MAX = 92, 400 -- height of the book at the bottom
+local ICON = 22      -- an icon, 11 cells of 2
 
--- How large messages are set: the first of these that fits is used.
--- who, text: font sizes; wl, tl: their line heights; gap: space after a message
-local SIZES = {
-    { who = 56, wl = 54, text = 27, tl = 38, lines = 6, gap = 24, event = 32, el = 42 },
-    { who = 46, wl = 44, text = 23, tl = 33, lines = 5, gap = 20, event = 30, el = 38 },
-    { who = 38, wl = 38, text = 21, tl = 30, lines = 4, gap = 16, event = 28, el = 34 },
-    { who = 34, wl = 34, text = 19, tl = 27, lines = 3, gap = 13, event = 26, el = 32 },
-    { who = 30, wl = 30, text = 18, tl = 25, lines = 6, gap = 10, event = 26, el = 30 },
-}
+-- Messages always have the same small size, however few there are.
+local TILE = 38                   -- the app's logo
+local WHO, WHO_LH = 28, 25        -- who wrote
+local TEXT, TEXT_LH = 18, 24      -- what they wrote
+local BETWEEN = 15                -- between two messages
+local LINES = 8                   -- of one message; a tap shows all of it
+local EVENT, EVENT_LH = 25, 23
 
 local Dashboard = InputContainer:extend{
     name = "PixelDashboard",
@@ -74,8 +79,6 @@ local Dashboard = InputContainer:extend{
 local DAYS = { "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY" }
 local MONTHS = { "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST",
     "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER" }
-local SKY_WORDS = { clear = "CLEAR", partly = "SOME CLOUD", cloudy = "CLOUDY", fog = "FOG",
-    rain = "RAIN", storm = "STORM", snow = "SNOW" }
 
 local function twelveHour()
     local s = G_reader_settings:readSetting("twelve_hour_clock")
@@ -128,14 +131,15 @@ function Dashboard.fullMoonWords(now)
     if s < 6 * 86400 then return "FULL MOON " .. DAYS[os.date("*t", now + s).wday] end
 end
 
---- "41° CLEAR", and what's about to change ("RAIN AT 2 PM") or nil
-function Dashboard.weatherWords(w, now)
-    local s = Dashboard.degrees(w.c) .. " " .. SKY_WORDS[w.kind]
+--- What's about to change, and its icon: "2 PM", "rain". Or nil.
+function Dashboard.changeWords(w, now)
     if w.change then
         local at = Dashboard.clock(w.change.t, true)
-        return s, w.change.stops and (SKY_WORDS[w.kind] .. " UNTIL " .. at) or (SKY_WORDS[w.change.kind] .. " AT " .. at)
+        if w.change.stops then return "UNTIL " .. at, w.kind end
+        return at, w.change.kind
     end
-    return s, w.night and (w.kind == "clear" or w.kind == "partly") and Dashboard.fullMoonWords(now) or nil
+    local moon = w.night and (w.kind == "clear" or w.kind == "partly") and Dashboard.fullMoonWords(now)
+    if moon then return moon, "dot" end
 end
 
 ---------------------------------------------------------------------------
@@ -267,6 +271,16 @@ function Dashboard:put(bb, str, font, size, x, y, lh, opts)
     return s.w
 end
 
+-- An icon in a line box of lh design px, like put(). Returns the width painted.
+function Dashboard:icon(bb, name, x, y, lh, opts)
+    opts = opts or {}
+    local cell = self:P(opts.cell or ICON / 11)
+    local cw, ch = Glyphs.size(name)
+    if opts.align == "right" then x = x - cw * cell elseif opts.align == "center" then x = x - floor(cw * cell / 2) end
+    Glyphs.paint(bb, name, x, y + floor((self:P(lh) - ch * cell) / 2), cell, opts.color or Theme.ink)
+    return cw * cell
+end
+
 function Dashboard:target(x, y, w, h, callback)
     table.insert(self.targets, { rect = Geom:new{ x = x, y = y, w = w, h = h }, callback = callback })
 end
@@ -331,16 +345,21 @@ function Dashboard:paintHead(bb, x, y, now)
     local h = P(ART)
     bb:blitFrom(Scene.render(self.width, h, { kind = sky.kind, night = sky.night, day = sky.day, moon = Brief.moon(now) }),
         x, y, 0, 0, self.width, h)
-    self:put(bb, Dashboard.clock(now), "vt", 100, x + P(SIDE - 3), y + P(6), 80, { color = sky.night and Theme.paper or Theme.ink })
+    self:put(bb, Dashboard.clock(now), "vt", 88, x + P(SIDE - 3), y + P(4), 70, { color = sky.night and Theme.paper or Theme.ink })
 
-    local d = os.date("*t", now)
-    local w = self:put(bb, string.format("%s %d %s", DAYS[d.wday], d.day, MONTHS[d.month]), "vt", 24, x + P(SIDE), y + P(ART + 5), 26)
-    local words, change
-    if weather then words, change = Dashboard.weatherWords(weather, now) end
-    local note = not Brief.getPlace() and "SET MY TOWN" or words and words .. (change and ", " .. change or "")
-    if note then
-        self:put(bb, note, "vt", 24, x + self.width - P(SIDE), y + P(ART + 5), 26,
-            { align = "right", max_width = self.width - 2 * P(SIDE) - w - P(16) })
+    local d, wy, right = os.date("*t", now), y + P(ART + 4), x + self.width - P(SIDE)
+    self:put(bb, string.format("%s %d %s", DAYS[d.wday], d.day, MONTHS[d.month]), "vt", 25, x + P(SIDE), wy, 26)
+    if not Brief.getPlace() then
+        self:put(bb, "SET MY TOWN", "vt", 25, right, wy, 26, { align = "right" })
+    elseif weather then
+        -- From right to left: what's about to change, then what it is now
+        local words, icon = Dashboard.changeWords(weather, now)
+        if words then
+            right = right - self:put(bb, words, "vt", 25, right, wy, 26, { align = "right" }) - P(7)
+            right = right - self:icon(bb, icon, right, wy, RULE, { align = "right" }) - P(20)
+        end
+        right = right - self:put(bb, Dashboard.degrees(weather.c), "vt", 25, right, wy, 26, { align = "right" }) - P(7)
+        self:icon(bb, weather.night and (weather.kind == "clear" or weather.kind == "partly") and "moon" or weather.kind, right, wy, RULE, { align = "right" })
     end
     self:target(x, y, self.width, P(HEAD), function()
         if self.opened then return self:open(nil) end
@@ -414,55 +433,63 @@ function Dashboard:paintForecast(bb, x, y, now)
     self:paintBook(bb, x, y, max(P(BOOK_MIN), min(P(BOOK_MAX), y + self.height - yy - P(18))))
 end
 
--- What's on the calendar. The first one is what's next, so it's darker.
-function Dashboard:paintEvents(bb, left, yy, inner, now, n, z)
-    local P = function(v) return self:P(v) end
-    local events = Brief.events(now, n)
-    local tw = 0 -- the times share one column
-    for _, e in ipairs(events) do
-        local t = self:text((Dashboard.eventTimes(e, now)), "vt", z.event)
-        tw = max(tw, t:getSize().w)
-        t:free()
+-- One of the page's areas: a box with an icon and a few words on top. Returns the y below those.
+function Dashboard:area(bb, x, y, w, h, icon, left, right)
+    local P = function(n) return self:P(n) end
+    local lx, rx, ty = x + P(PAD), x + w - P(PAD), y + P(PAD - 4)
+    local line, notch = P(2), P(4)
+    Paint.notchedBorder(bb, x, y, w, h, line, Theme.ink, notch)
+    for _, cx in ipairs{ x + line, x + w - notch } do -- close the corners
+        for _, cy in ipairs{ y + line, y + h - notch } do bb:paintRect(cx, cy, notch - line, notch - line, Theme.ink) end
     end
-    for _, e in ipairs(events) do
-        local at, when = Dashboard.eventTimes(e, now)
-        self:put(bb, at, "vt", z.event, left, yy, z.el)
-        local rw = when ~= "" and self:put(bb, when, "vt", 22, left + inner, yy, z.el, { align = "right", color = GREY }) or 0
-        self:put(bb, Theme.upper(e.title), "vt", z.event, left + tw + P(18), yy, z.el, { max_width = inner - tw - P(18) - rw - P(14) })
-        yy = yy + P(z.el)
+    lx = lx + self:icon(bb, icon, lx, ty, RULE) + P(9)
+    local lw = left and left ~= "" and self:put(bb, left, "vt", 25, lx, ty, RULE) or 0
+    if right and right ~= "" then
+        self:put(bb, right, "vt", 22, rx, ty, RULE, { align = "right", color = GREY, max_width = rx - lx - lw - P(12) })
     end
-    return yy
+    return y + P(PAD + RULE + 5)
 end
+local AREA = 2 * PAD + RULE + 5 -- the height an area adds to what's in it
+
+-- What's on the calendar: the title, and under it when. Returns its height; bb = nil only measures.
+function Dashboard:paintEvents(bb, x, yy, w, now, events)
+    local P = function(v) return self:P(v) end
+    for i, e in ipairs(events) do
+        local at, when = Dashboard.eventTimes(e, now)
+        self:put(bb, Theme.upper(e.title), "vt", EVENT, x, yy, EVENT_LH, { max_width = w })
+        local aw = self:put(bb, at, "vt", 22, x, yy + P(EVENT_LH - 1), 21, { color = GREY })
+        if when ~= "" then
+            self:put(bb, when, "vt", 22, x + aw + P(14), yy + P(EVENT_LH - 1), 21, { color = GREY })
+        end
+        yy = yy + P(EVENT_LH + 20 + 7)
+    end
+end
+function Dashboard:eventsHeight(n) return n > 0 and self:P(EVENT_LH + 20) * n + self:P(7) * (n - 1) or 0 end
 
 -- One article a day, with a button that turns it into a book. Tapping the rest shows your
--- whole reading list. Returns the y below it; with bb = nil it's only measured.
-function Dashboard:paintRead(bb, left, yy, inner, read, z)
+-- whole reading list. h: the room there is.
+function Dashboard:paintRead(bb, x, yy, w, h, read)
     local P = function(v) return self:P(v) end
-    local top = yy
-    local label = self.saving and "SAVING…" or read.path and "OPEN" or self.save_failed and "TRY AGAIN" or "SAVE AS BOOK"
-    local t = self:text(label, "vt", 23)
-    local w, h = t:getSize().w + 2 * P(12), P(42)
-    local tw = inner - w - P(20)
-    local lh = z.event + 1
-    local th = self:wrap(nil, Theme.upper(read.title), "vt", z.event, lh, 2, 0, 0, tw)
-    local row = max(h, th)
-    yy = yy + P(RULE) + P(4)
-    if bb then
-        self:rule(bb, left, top, inner, read.total and "READING LIST" or "ONE GOOD READ",
-            read.total and string.format("%d OF %d READ", read.count, read.total) or Theme.upper(read.source))
-        self:wrap(bb, Theme.upper(read.title), "vt", z.event, lh, 2, left, yy + floor((row - th) / 2), tw)
-        local bx, by = left + inner - w, yy + floor((row - h) / 2)
-        Paint.notchedBorder(bb, bx, by, w, h, P(3), Theme.ink)
-        t:paintTo(bb, bx + P(12), by + floor((h - t:getSize().h) / 2))
-        self:target(bx - P(10), top, w + P(36), yy + row + P(10) - top, function() self:onRead(read) end)
-        if read.total then
-            self:target(left, top, tw, yy + row + P(10) - top, function()
-                Reads.show(function(article) self:onRead(article) end, function() UIManager:setDirty(self, "ui") end)
-            end)
-        end
-    end
+    local label = self.saving and "SAVING…" or read.path and "READ" or self.save_failed and "TRY AGAIN" or "SAVE"
+    local bh = P(36)
+    local lines = max(1, floor((h - bh - P(9)) / P(EVENT_LH)))
+    self:wrap(bb, Theme.upper(read.title), "vt", EVENT, EVENT_LH, lines, x, yy, w)
+    local t = self:text(label, "vt", 24)
+    local iw = P(ICON)
+    local bw, by = iw + t:getSize().w + P(12 + 9 + 12), yy + h - bh
+    Paint.notchedFill(bb, x, by, bw, bh, Theme.ink, P(4))
+    self:icon(bb, read.path and "open" or "save", x + P(12), by, 36, { color = Theme.paper })
     t:free()
-    return yy + row + P(14)
+    self:put(bb, label, "vt", 24, x + P(12 + 9) + iw, by, 36, { color = Theme.paper })
+    if read.total then
+        self:target(x - P(PAD), yy - P(RULE + PAD), w + 2 * P(PAD), h + P(RULE + 2 * PAD), function()
+            Reads.show(function(article) self:onRead(article) end, function() UIManager:setDirty(self, "ui") end)
+        end)
+    end
+    self:target(x - P(PAD), by - P(8), bw + P(PAD + 14), bh + P(8 + PAD), function() self:onRead(read) end)
+end
+function Dashboard:readHeight(read, w, lines)
+    return self:wrap(nil, Theme.upper(read.title), "vt", EVENT, EVENT_LH, lines, 0, 0, w) + self:P(9 + 36)
 end
 
 function Dashboard:onRead(read)
@@ -483,96 +510,153 @@ function Dashboard:onRead(read)
     end)
 end
 
--- One message. Returns the y below it; with bb = nil it's only measured.
-function Dashboard:paintNeed(bb, left, yy, inner, m, now, z, hide)
+-- Several messages in a row, or a subject and its email, stay apart
+local function oneLine(m, hide)
+    return hide and "Tap to read" or (m.text:gsub("%s*\n%s*", " · "):gsub("%s+", " "))
+end
+
+--- How many lines a message takes in full.
+function Dashboard:needLines(m, w, hide)
+    local text = oneLine(m, hide)
+    if text == "" then return 0 end
+    local one = self:wrap(nil, "A\nA", "mono", TEXT, TEXT_LH, 2, 0, 0, w) - self:wrap(nil, "A", "mono", TEXT, TEXT_LH, 1, 0, 0, w)
+    return floor(self:wrap(nil, text, "mono", TEXT, TEXT_LH, 99, 0, 0, w) / one + 0.5), one
+end
+
+-- One message: the app's logo, who, how long ago, and what.
+function Dashboard:paintNeed(bb, x, yy, w, h, m, now, lines, hide)
     local P = function(n) return self:P(n) end
-    local top = yy
-    if bb then
-        local aw = self:put(bb, Dashboard.ago(now - m.at), "vt", 22, left + inner, yy, z.wl, { align = "right", color = GREY })
-        local ww = self:put(bb, Theme.upper(m.who), "vt", z.who, left, yy, z.wl, { max_width = inner * 0.66 })
-        self:put(bb, Theme.upper(m.app), "vt", 22, left + ww + P(12), yy, z.wl + 3,
-            { color = GREY, max_width = inner - ww - aw - P(34) })
+    local tx = x + P(TILE + 12)
+    local tw = x + w - tx
+    local logo = Glyphs.logo(m.icon)
+    Paint.notchedFill(bb, x, yy, P(TILE), P(TILE), Theme.ink, P(4))
+    if logo then
+        local size = P(24)
+        local at = floor((P(TILE) - size) / 2)
+        Glyphs.paintLogo(bb, logo, x + at, yy + at, size, Theme.paper)
+    else
+        self:icon(bb, Glyphs.kind(m.app), x + floor(P(TILE) / 2), yy, TILE, { color = Theme.paper, align = "center" })
     end
-    yy = yy + P(z.wl + 2)
-    local text = hide and "Tap to read" or m.text:gsub("%s+", " ")
-    if text ~= "" then
-        yy = yy + self:wrap(bb, text, "mono", z.text, z.tl, z.lines, left, yy, inner, hide and GREY or nil)
+    local aw = self:put(bb, Dashboard.ago(now - m.at), "vt", 22, x + w, yy, WHO_LH, { align = "right", color = GREY })
+    self:put(bb, Theme.upper(m.who), "vt", WHO, tx, yy - P(2), WHO_LH, { max_width = tw - aw - P(12) })
+    if lines > 0 then
+        self:wrap(bb, oneLine(m, hide), "mono", TEXT, TEXT_LH, lines, tx, yy + P(WHO_LH), tw, hide and GREY or nil)
     end
-    yy = yy + P(z.gap)
-    if bb then self:target(left - P(SIDE), top - P(4), self.width, yy - top, function() self:open(m) end) end
-    return yy
+    self:target(x - P(PAD), yy - P(BETWEEN / 2), w + 2 * P(PAD), h + P(BETWEEN), function() self:open(m) end)
 end
 
 function Dashboard:paintFeed(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local left, inner = x + P(SIDE), self.width - 2 * P(SIDE)
-    local top, bottom = y + P(HEAD + 10), y + self.height
+    local top, bottom = y + P(HEAD + 4), y + self.height
     local needs, read = Brief.needs(now), Brief.read(now)
     local hide = G_reader_settings:isTrue("pixel_dash_hide_text")
     local n, have = #needs.list, #Brief.events(now, 8)
     -- Old data says so, instead of pretending to be current
-    local stale = now - needs.at > 15 * 60 and ("AS OF " .. (sameDay(needs.at, now) and "" or os.date("%a ", needs.at):upper())
+    local note = now - needs.at > 15 * 60 and ("AS OF " .. (sameDay(needs.at, now) and "" or os.date("%a ", needs.at):upper())
         .. Dashboard.clock(needs.at)) or nil
     local quiet = needs.phone_at and needs.phone_at > 0 and now - needs.phone_at > Brief.PHONE_QUIET
-    if needs.locked > 0 then stale = "CAN'T OPEN " .. needs.locked .. ". CONNECT YOUR PHONE AGAIN"
-    elseif quiet then stale = "NO WORD FROM PHONE SINCE " .. os.date("%a", needs.phone_at):upper() end
+    if needs.locked > 0 then note = "CAN'T OPEN " .. needs.locked .. ". CONNECT YOUR PHONE AGAIN"
+    elseif quiet then note = "NO WORD FROM PHONE SINCE " .. os.date("%a", needs.phone_at):upper()
+    elseif not note and needs.phone_at ~= 0 and needs.waiting > 0 then note = needs.waiting .. " CAN WAIT" end
 
-    -- Nothing needs you: say so, large. (phone_at 0: calendar only, the phone isn't connected yet)
-    local head = needs.phone_at == 0 and (have > 0 and "COMING UP" or "NOTHING PLANNED") or "NOTHING NEEDS YOU"
-    local waits = needs.phone_at ~= 0 and needs.waiting > 0
-        and (needs.waiting == 1 and "1 OTHER CAN WAIT" or needs.waiting .. " OTHERS CAN WAIT") or nil
-    if n == 0 and waits then waits = needs.waiting == 1 and "1 CAN WAIT" or needs.waiting .. " CAN WAIT" end
-
-    -- The largest size at which everything fits, with the book at its smallest
-    local function height(z, events)
-        local h = P(RULE + 6)
-        if n == 0 then h = h + P(84) end
-        for _, m in ipairs(needs.list) do h = self:paintNeed(nil, 0, h, inner, m, now, z, hide) end
-        if events > 0 then h = h + P(RULE + 4 + z.el * events + 12) end
-        if read then h = self:paintRead(nil, 0, h, inner, read, z) end
+    -- Messages: all of them if they fit, each with as many lines as there's room for
+    local tw = inner - 2 * P(PAD)
+    local full, lines, one, count = {}, {}, P(TEXT_LH), n
+    for i, m in ipairs(needs.list) do
+        local h
+        full[i], h = self:needLines(m, tw - P(TILE + 12), hide)
+        one = h or one
+        lines[i] = min(full[i], LINES)
+    end
+    local function needHeight(i) return max(P(TILE), P(WHO_LH) + lines[i] * one) end
+    local function messages()
+        if n == 0 then return P(AREA - RULE - 5 + 24) end -- one calm line
+        local h = P(AREA) + P(BETWEEN) * (count - 1)
+        for i = 1, count do h = h + needHeight(i) end
         return h
     end
-    local room = bottom - top - P(BOOK_MIN)
-    local events, z, used = min(3, have)
-    for i = n == 0 and have > 0 and 2 or 1, #SIZES do
-        z = SIZES[i]
-        used = height(z, events)
-        if used <= room then break end
+
+    -- Under them, side by side: the calendar and the article
+    local list = Brief.events(now, n == 0 and 5 or 3)
+    local cw = read and #list > 0 and floor((inner - P(GAP)) / 2) or inner
+    local function pair(rows, title)
+        if not read and #list == 0 then return 0 end
+        return P(AREA) + max(self:eventsHeight(min(rows, #list)), read and self:readHeight(read, cw - 2 * P(PAD), title) or 0)
     end
-    if used > room then -- even the smallest: shorten the longest messages first
-        z = setmetatable({}, { __index = z })
-        while used > room and z.lines > 1 do
-            z.lines = z.lines - 1
-            used = height(z, events)
+
+    local alone = self.all and n > 0
+    local gap = P(GAP)
+    local room = bottom - top - P(BOOK_MIN) - gap
+    local rows, title = #list, 4
+    local function used() return messages() + (alone and 0 or gap + pair(rows, title)) end
+    -- Too much? First the longest texts give up lines, then the calendar a row, then
+    -- the older messages keep a single line, and only then some wait behind "MORE"
+    local function shorten(to)
+        for at = LINES - 1, to, -1 do
+            for i = n, 1, -1 do
+                if used() <= room then return end
+                lines[i] = min(lines[i], at)
+            end
         end
     end
-    while used > room and events > 1 do
-        events = events - 1
-        used = height(z, events)
+    shorten(3)
+    if used() > room then rows, title = min(rows, 2), 2 end
+    shorten(1)
+    while used() > room and count > 1 do count = count - 1 end
+    -- What that leaves goes back to the newest
+    for i = 1, count do
+        while lines[i] < min(full[i], LINES) do
+            lines[i] = lines[i] + 1
+            if used() > room then lines[i] = lines[i] - 1; break end
+        end
     end
-    while n == 0 and events < have and used + P(z.el) < room - P(BOOK_MAX - BOOK_MIN) do
-        events = events + 1
-        used = height(z, events)
-    end
-    -- What's left goes to the book, and the last bit of it to the space between the parts
-    local book = min(P(self.book and BOOK_MAX or BOOK_MIN), P(BOOK_MIN) + max(0, room - used))
-    local air = floor(max(0, bottom - top - used - book) / ((events > 0 and 1 or 0) + (read and 1 or 0) + 1))
-    self:paintBook(bb, x, y, book)
 
-    local yy = self:rule(bb, left, top, inner, n > 0 and (needs.total > n and needs.total .. " NEED YOU" or "NEEDS YOU")
-        or needs.phone_at ~= 0 and "MESSAGES" or nil, stale or waits) + P(6)
+    -- What's left goes to the book
+    local book = min(P(self.book and BOOK_MAX or BOOK_MIN), P(BOOK_MIN) + max(0, room - used()))
+    self:paintBook(bb, x, y, book)
+    local spare = max(0, bottom - top - gap - book - used())
+
+    local h = messages()
     if n == 0 then
-        self:put(bb, head, "vt", 74, left - P(2), yy, 68)
-        yy = yy + P(84)
+        local words = needs.phone_at == 0 and "NO MESSAGES YET" or "NOTHING NEEDS YOU"
+        self:area(bb, left, top, inner, h, "bell", words, note)
+    else
+        local head = needs.total == 1 and "1 NEEDS YOU" or needs.total .. " NEED YOU"
+        local yy = self:area(bb, left, top, inner, h, "bell", head, count < needs.total and "+" .. needs.total - count .. " MORE" or alone and "SHOW LESS" or note)
+        for i = 1, count do
+            if i > 1 then
+                local dot = max(1, P(1))
+                for cx = left + P(PAD + TILE + 12) + dot, left + inner - P(PAD) - dot, P(6) do
+                    bb:paintCircle(cx, yy - floor(P(BETWEEN) / 2) - P(1), dot, GREY)
+                end
+            end
+            self:paintNeed(bb, left + P(PAD), yy, tw, needHeight(i), needs.list[i], now, lines[i], hide)
+            yy = yy + needHeight(i) + P(BETWEEN)
+        end
+        if alone or count < n then
+            self:target(left, top, inner, P(PAD + RULE), function()
+                self.all = not self.all
+                UIManager:setDirty(self, "ui")
+            end)
+        end
     end
-    for _, m in ipairs(needs.list) do yy = self:paintNeed(bb, left, yy, inner, m, now, z, hide) end
-    if events > 0 then
-        yy = yy + air
-        local first = Brief.events(now, 1)[1]
-        yy = self:rule(bb, left, yy, inner, (first.start <= now or sameDay(first.start, now)) and "TODAY" or "NEXT") + P(4)
-        yy = self:paintEvents(bb, left, yy, inner, now, events, z) + P(12)
+    if alone then return end
+    local yy, ph = top + h + gap, pair(rows, title) + spare
+    if #list > 0 then
+        local first = list[1]
+        local soon = first.start <= now or sameDay(first.start, now)
+        local ey = self:area(bb, left, yy, cw, ph, "calendar", soon and "TODAY" or "NEXT")
+        local shown = {}
+        for i = 1, min(rows, #list) do shown[i] = list[i] end
+        self:paintEvents(bb, left + P(PAD), ey, cw - 2 * P(PAD), now, shown)
     end
-    if read then self:paintRead(bb, left, yy + air, inner, read, z) end
+    if read then
+        local rx = left + inner - cw
+        local ry = self:area(bb, rx, yy, cw, ph, "article", read.total and "READING LIST" or "GOOD READ",
+            read.total and read.count .. "/" .. read.total or nil)
+        self:paintRead(bb, rx + P(PAD), ry, cw - 2 * P(PAD), ph - P(AREA), read)
+    end
 end
 
 -- The book you're in, at the bottom: its cover, title and how far you are. At h = 98 it's
@@ -593,7 +677,7 @@ function Dashboard:paintBook(bb, x, y, h)
         bb:blitFrom(art, left, ay, 0, 0, aw, ah)
         left = left + aw + P(24)
     end
-    local lw = self:put(bb, "LIBRARY", "vt", 28, right, book and foot - P(28) or by, book and 28 or 70, { align = "right", color = PALE })
+    local lw = self:icon(bb, "shelf", right, book and foot - P(33) or by, book and 33 or 70, { align = "right", color = Theme.paper, cell = 3 })
     local big = h >= P(170)
     if not book then
         self:put(bb, "▶ READ", "vt", 40, left, by, 70, { color = Theme.paper })
@@ -646,15 +730,24 @@ function Dashboard:paintMessage(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local m = self.opened
     local left, inner = x + P(SIDE), self.width - 2 * P(SIDE)
-    local yy = self:rule(bb, left, y + P(HEAD + 10), inner, Theme.upper(m.app), (Dashboard.ago(now - m.at):gsub("^(%d.*)$", "%1 AGO"))) + P(8)
-    self:put(bb, Theme.upper(m.who), "vt", 72, left - P(2), yy, 68, { max_width = inner })
-    yy = yy + P(80)
+    local yy, tile = y + P(HEAD + 12), 52
+    Paint.notchedFill(bb, left, yy, P(tile), P(tile), Theme.ink, P(5))
+    local logo, size = Glyphs.logo(m.icon), P(36)
+    if logo then
+        Glyphs.paintLogo(bb, logo, left + floor((P(tile) - size) / 2), yy + floor((P(tile) - size) / 2), size, Theme.paper)
+    else
+        self:icon(bb, Glyphs.kind(m.app), left + floor(P(tile) / 2), yy, tile, { color = Theme.paper, align = "center", cell = 3 })
+    end
+    local tx = left + P(tile + 14)
+    self:put(bb, Theme.upper(m.who), "vt", 36, tx, yy - P(1), 32, { max_width = left + inner - tx })
+    self:put(bb, Theme.upper(m.app) .. ", " .. (Dashboard.ago(now - m.at):gsub("^(%d.*)$", "%1 AGO")), "vt", 23, tx, yy + P(30), 24, { color = GREY, max_width = left + inner - tx })
+    yy = yy + P(tile + 18)
     local bar = y + self.height - P(BOOK_MIN)
     self:paintBook(bb, x, y, P(BOOK_MIN))
     local bw, bh, by = floor((inner - P(14)) / 2), P(64), bar - P(64 + 22)
     -- As large as it can be read whole
     local room = by - P(48) - yy
-    for i, z in ipairs{ { 28, 42 }, { 24, 36 }, { 21, 31 }, { 18, 26 } } do
+    for i, z in ipairs{ { 22, 32 }, { 20, 29 }, { 18, 26 }, { 17, 24 } } do
         if i == 4 or self:wrap(nil, m.text, "mono", z[1], z[2], 99, 0, 0, inner) <= room then
             self:wrap(bb, m.text, "mono", z[1], z[2], max(1, floor(room / P(z[2]))), left, yy, inner)
             break

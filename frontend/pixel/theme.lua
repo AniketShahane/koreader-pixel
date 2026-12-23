@@ -103,6 +103,9 @@ function Theme.install()
     if not Theme.isEnabled() then return end
     local ok, err = pcall(function() require("pixel/chrome").install(Theme) end)
     if ok then
+        -- People write with emoji; none of KOReader's own fonts has them all
+        local Font = require("ui/font")
+        table.insert(Font.fallbacks, 3, "pixel/NotoEmoji-Medium.ttf")
         Theme.active = true
         local ok2, err2 = pcall(function() require("pixel/transition").install() end)
         if not ok2 then require("logger").err("Pixel transitions failed to install:", err2) end

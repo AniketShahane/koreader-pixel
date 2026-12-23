@@ -4,14 +4,20 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.res.Resources
+import android.graphics.Canvas
+import android.graphics.drawable.Icon
 import android.os.Process
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.createBitmap
 import app.quiet.QuietApp
 import app.quiet.domain.Note
 import app.quiet.domain.Rules
+import app.quiet.domain.Snapshot
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 
 /** Android tells this service about every notification. It keeps nothing itself: it reads the list when asked. */
 class Listener : NotificationListenerService() {
@@ -85,6 +91,14 @@ class Listener : NotificationListenerService() {
         )
     }.getOrNull()
 
+    /**
+     * The app's own one-colour logo, the one in the status bar, for the Kindle. Asked only for what is
+     * sent, and drawn once for each app.
+     */
+    fun logo(note: Note): String? = logos[note.pkg] ?: runCatching {
+        drawLogo(this, activeNotifications.first { it.key == note.key }.notification.smallIcon)
+    }.getOrNull()?.also { logos[note.pkg] = it }
+
     private fun appName(pkg: String) = names.getOrPut(pkg) {
         runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }
             .getOrElse { pkg.substringAfterLast('.').replaceFirstChar(Char::uppercase) }
@@ -93,6 +107,7 @@ class Listener : NotificationListenerService() {
     companion object {
         private const val DEFAULT = 3 // NotificationManager.IMPORTANCE_DEFAULT
         private val names = HashMap<String, String>()
+        private val logos = ConcurrentHashMap<String, String>()
 
         /** What Android 15+ puts in place of a text with a login code, in the phone's language. */
         private val HIDDEN: Set<String> by lazy {
@@ -104,6 +119,19 @@ class Listener : NotificationListenerService() {
 
         @Volatile var instance: Listener? = null
             private set
+
+        /** Empty if the icon has no shape to show. */
+        fun drawLogo(c: Context, icon: Icon): String {
+            val size = Snapshot.LOGO * 4
+            val picture = createBitmap(size, size)
+            icon.loadDrawable(c)?.run {
+                setBounds(0, 0, size, size)
+                draw(Canvas(picture))
+            }
+            val pixels = IntArray(size * size)
+            picture.getPixels(pixels, 0, size, 0, 0, size, size)
+            return Snapshot.logo(IntArray(pixels.size) { pixels[it] ushr 24 }, size)?.let(Base64.getEncoder()::encodeToString).orEmpty()
+        }
 
         fun name(c: Context) = ComponentName(c, Listener::class.java)
         fun wakeUp(c: Context) = requestRebind(name(c))
