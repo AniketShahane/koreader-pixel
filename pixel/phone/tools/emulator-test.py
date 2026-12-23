@@ -161,5 +161,8 @@ if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
 print("ok: the new version runs")
 tap("Sorting", scroll=False)
 post("d", "Florist", "Your order is ready for pickup")
+adb("shell", "input", "keyevent", "KEYCODE_HOME")
+time.sleep(2)
+adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")  # the list is read when you open the app
 expect("Florist")
 print("ok: still gets notifications after the update")
