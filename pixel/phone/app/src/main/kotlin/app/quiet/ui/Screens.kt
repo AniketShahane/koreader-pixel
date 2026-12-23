@@ -319,7 +319,7 @@ private fun AskClaude(state: State, actions: Actions) {
     Body("Claude sees the text without the sender's name, numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
         Toggle("Ask Claude", state.claudeOn) { actions.setClaude(null, it, state.model) }
-        Toggle("Use Haiku, about 40 times cheaper than Opus", state.model == Claude.HAIKU) { actions.setClaude(null, state.claudeOn, if (it) Claude.HAIKU else Claude.OPUS) }
+        Toggle("Use Haiku, about 20 times cheaper than Sonnet", state.model == Claude.HAIKU) { actions.setClaude(null, state.claudeOn, if (it) Claude.HAIKU else Claude.SONNET) }
         Body("At most ${Prefs.DAILY} questions a day.", color = c.grey, size = 13.sp)
         Button("Remove key", solid = false) { actions.setClaude("", false, state.model) }
     } else {

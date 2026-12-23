@@ -57,9 +57,24 @@ function SleepScreen:init()
     if not ok2 then logger.warn("Pixel sleep screen halftone:", dots) end
     self.dots = ok2 and dots or nil
     if self.image then
+        pcall(self.keepThumb, self)
         self.image:free()
         self.image = nil
     end
+end
+
+-- The dashboard shows this cover too, right after waking. A small copy now saves
+-- opening the book for it then.
+function SleepScreen:keepThumb()
+    local old, w, h = SleepScreen.thumb, self.image:getWidth(), self.image:getHeight()
+    if old and old.file == self.file and old.from == w * h then return end
+    local k = math.min(1, self.width * 0.4 / w, self.height * 0.4 / h)
+    local small = RenderImage:scaleBlitBuffer(self.image, math.max(1, math.floor(w * k)), math.max(1, math.floor(h * k)), false)
+    local bb = Blitbuffer.new(small:getWidth(), small:getHeight(), Blitbuffer.TYPE_BB8)
+    bb:blitFrom(small)
+    if small ~= self.image then small:free() end
+    if old then old.bb:free() end
+    SleepScreen.thumb = { file = self.file, from = w * h, bb = bb }
 end
 
 -- Title, author, chapter and progress, from the open book or from history.
