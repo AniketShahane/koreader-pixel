@@ -22,8 +22,8 @@ import java.io.IOException
 /**
  * Updates the app from inside the app. It looks only while the app is open, and installs only when you tap.
  *
- * The app may update itself (UPDATE_PACKAGES_WITHOUT_USER_ACTION) but doesn't ask for the permission to
- * install apps (REQUEST_INSTALL_PACKAGES), so it can never be used to install anything else.
+ * Android wants you to allow that once in its settings. It then lets the app replace itself without
+ * another question, but still asks you before anything else is installed. This class never tries that.
  */
 class Updater(private val app: Context, private val scope: CoroutineScope, private val state: MutableStateFlow<State>) {
     private val dir = File(app.cacheDir, "update")
@@ -114,13 +114,19 @@ class Updater(private val app: Context, private val scope: CoroutineScope, priva
         }
     }
 
-    /** Only comes when it didn't work: otherwise this version of the app is gone by then. */
+    /** Android has a question first, or it didn't work. When it works, this version of the app is gone by then. */
     private inner class Answer(private val id: Int) : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             if (i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return
+            val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                val question = i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                if (question != null && runCatching { app.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+            }
             app.unregisterReceiver(this)
             runCatching { app.packageManager.packageInstaller.abandonSession(id) }.getOrNull()
-            state.update { it.copy(updating = false, byHand = true, problem = BLOCKED) }
+            val no = status == PackageInstaller.STATUS_FAILURE_ABORTED // you tapped Cancel
+            state.update { it.copy(updating = false, byHand = !no, problem = if (no) null else BLOCKED) }
         }
     }
 

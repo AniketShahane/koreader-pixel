@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
             override fun forget() = engine.forget()
             override fun lookForUpdate() = engine.updater.look(asked = true)
             override fun update() = engine.updater.install()
+            override fun allowUpdates() = open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
             override fun updateByHand(version: Int) = open(Intent(Intent.ACTION_VIEW, Updates.app(version).toUri()))
         }
         setContent {

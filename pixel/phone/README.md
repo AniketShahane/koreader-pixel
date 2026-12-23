@@ -55,7 +55,8 @@ release here. There's no check in the background. One tap downloads and installs
 
 - The app and then Android itself check that the update is signed with the same key, and is newer.
   Someone who gets into this GitHub repository still can't put anything on your phone without that key.
-- The app has permission to update itself, but not to install other apps.
+- Android wants you to allow this once ("install unknown apps"). The app uses it only for itself, and Android
+  would still ask you before installing anything else.
 - GitHub sees your network address and that something asked for the file. Nothing else is sent.
 
 To publish: sign the tested build, then upload `Quiet-1.N.apk` and after it `version.txt` with `N`.

@@ -64,7 +64,8 @@ data class State(
     val update: Int? = null,       // a newer version
     val looking: Boolean = false,  // for one
     val updating: Boolean = false,
-    val byHand: Boolean = false,   // Android wouldn't let the app update itself
+    val mayUpdate: Boolean = false, // you allowed it in Android's settings
+    val byHand: Boolean = false,   // it didn't work
 )
 
 /** Decides what goes to the Kindle, and sends it. */
@@ -205,6 +206,7 @@ class Engine(private val app: Context) {
             val known = s.sorted.associate { (n, v) -> n to v }
             s.copy(
                 listening = Listener.instance != null,
+                mayUpdate = app.packageManager.canRequestPackageInstalls(),
                 unlimited = power.isIgnoringBatteryOptimizations(app.packageName),
                 google = keys.connected, kindle = keys.connected && prefs.kindle,
                 claudeKey = keys.claude.isNotEmpty(), claudeOn = prefs.claudeOn, model = prefs.model,

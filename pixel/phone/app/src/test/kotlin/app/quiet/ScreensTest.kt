@@ -64,11 +64,12 @@ class ScreensTest {
 
     @Test fun update() {
         var tapped = false
-        show("10-update", ready.copy(version = "1.19", update = 20), 0, object : Actions { override fun update() { tapped = true } })
+        show("10-update", ready.copy(version = "1.19", update = 20, mayUpdate = true), 0, object : Actions { override fun update() { tapped = true } })
         rule.onNode(hasText("UPDATE NOW")).performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(true, tapped)
     }
+    @Test fun firstUpdate() = show("12-first-update", ready.copy(version = "1.19", update = 20), 0)
     @Test fun version() = show("11-version", ready.copy(version = "1.19"), 2) { see("Disconnect everything") }
 
     @Test fun google() {

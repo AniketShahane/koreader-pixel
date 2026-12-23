@@ -138,6 +138,12 @@ for apk, name, what in ((stranger, number, "signed by someone else"), (this, num
     print("ok: refuses an update that's", what)
 downloaded(following, number)
 expect(f"Quiet 1.{number} is here")
+tap("Allow updates")
+if "app.quiet" in adb("shell", "dumpsys activity activities | grep -m1 topResumedActivity"):
+    raise SystemExit("Android's settings didn't open: " + words())
+adb("shell", "appops", "set", "app.quiet", "REQUEST_INSTALL_PACKAGES", "allow")  # the switch on that page
+adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
+time.sleep(12)
 tap("Update now")
 for _ in range(20):
     time.sleep(3)

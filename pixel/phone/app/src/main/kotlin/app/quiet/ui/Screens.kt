@@ -65,6 +65,7 @@ interface Actions {
     fun forget() {}
     fun lookForUpdate() {}
     fun update() {}
+    fun allowUpdates() {}
     fun updateByHand(version: Int) {}
 }
 
@@ -131,7 +132,10 @@ private fun Problem(text: String) = Box(Modifier.fillMaxWidth().clip(Notched()).
 private fun Update(version: Int, state: State, actions: Actions) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
     Title("Quiet 1.$version is here")
     if (state.byHand) Button("Download in browser") { actions.updateByHand(version) }
-    else {
+    else if (!state.mayUpdate) {
+        Body("Once only: Android wants your OK before Quiet can update itself. It uses this for nothing else.")
+        Button("Allow updates", onClick = actions::allowUpdates)
+    } else {
         Body("Quiet closes when it's done. Open it again after that.", color = c.grey, size = 13.sp)
         Button(if (state.updating) "Updating…" else "Update now", enabled = !state.updating, onClick = actions::update)
     }
