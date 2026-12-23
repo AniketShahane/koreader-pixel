@@ -33,6 +33,7 @@ local TextWidget = require("ui/widget/textwidget")
 local Theme = require("pixel/theme")
 local UIManager = require("ui/uimanager")
 local Widget = require("ui/widget/widget")
+local DriveLedger = require("pixel/driveledger")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
@@ -41,6 +42,8 @@ local Screen = Device.screen
 local px = Theme.px
 
 local Library = {}
+
+local samePath = DriveLedger.samePath
 
 local function inside(pos, r)
     return r and pos.x >= r.x and pos.x < r.x + r.w and pos.y >= r.y and pos.y < r.y + r.h
@@ -73,11 +76,7 @@ do
 
     -- Folders that hold the system, KOReader itself or other apps, never books.
     -- Skipped while the library gathers books from subfolders.
-    local NOT_BOOKS = {
-        koreader = true, extensions = true, system = true, fonts = true, dictionaries = true,
-        audible = true, voice = true, kmc = true, libkh = true, jobman = true,
-        ["lost+found"] = true,
-    }
+    local NOT_BOOKS = DriveLedger.NOT_BOOKS
     local data_dir_name = require("datastorage"):getDataDir():gsub("/+$", ""):match("([^/]+)$")
     function FileChooser:show_dir(dirname)
         if self.pixel_flat and (NOT_BOOKS[dirname:lower()] or dirname == data_dir_name) then
@@ -122,7 +121,7 @@ do
             self.pixel_hero_excluded = nil
             local kept = {}
             for _, item in ipairs(items) do
-                if hero and item.path == hero then
+                if hero and samePath(item.path, hero) then
                     self.pixel_hero_excluded = true
                 elseif not hide or item.is_file or item.is_go_up then
                     table.insert(kept, item)
@@ -770,7 +769,7 @@ function Library.updateMosaicItem(item, BookInfoManager)
         local file_title = base:match("^.-%s+%-%s+(.+)$") or base
         local book_info = item.menu.getBookInfo(item.filepath)
         item.been_opened = book_info.been_opened
-        local is_current = item.filepath == G_reader_settings:readSetting("lastfile")
+        local is_current = samePath(item.filepath, G_reader_settings:readSetting("lastfile"))
 
         if bookinfo then
             item.bookinfo_found = true

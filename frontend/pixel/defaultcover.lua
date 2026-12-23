@@ -22,6 +22,7 @@ with plain rectangles so it stays crisp on e-ink. Covers are 3:4.
 local Archiver = require("ffi/archiver")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
+local DriveLedger = require("pixel/driveledger")
 local Font = require("ui/font")
 local LuaSettings = require("luasettings")
 local Paint = require("pixel/paint")
@@ -60,17 +61,23 @@ local function links()
     return registry
 end
 
+-- The Kindle has two names for the same folder: file under one, and still
+-- find entries saved under the plain path before that.
+local function linkRecord(path)
+    return links():readSetting(DriveLedger.canon(path)) or links():readSetting(path)
+end
+
 --- Remember that `path` was saved from `url` (called by Drive sync).
 -- url may be false: "we looked and there's no URL to find".
 function DefaultCover.rememberLink(path, url, saved)
     local reg = links()
-    reg:saveSetting(path, { url = url or false, saved = saved or os.time() })
+    reg:saveSetting(DriveLedger.canon(path), { url = url or false, saved = saved or os.time() })
     reg:flush()
 end
 
 --- Is `path` in the saved-links list? (Even with an unknown URL.)
 function DefaultCover.knownLink(path)
-    return links():readSetting(path) ~= nil
+    return linkRecord(path) ~= nil
 end
 
 -- EPUBs built by KOReader's News downloader (which Drive sync also uses)
@@ -143,7 +150,7 @@ function DefaultCover.describe(path, title, authors)
     local d = { kind = kind, title = title, ext = ext, path = path }
     local mtime = lfs.attributes(path, "modification")
     if kind == "web" then
-        local rec = links():readSetting(path) or {}
+        local rec = linkRecord(path) or {}
         d.title = articleTitle(title)
         d.site = siteOf(rec.url) or "saved link"
         local t = rec.saved or mtime

@@ -46,6 +46,35 @@ function Version:getCurrentPlatform()
     return rev and rev:match("_([a-z][^_]*)")
 end
 
+--- Extracts the Pixel build number from a build stamp or package name.
+-- @string str for example `202612230731-g9ddd430` or `koreader-pixel-kindlehf-202612230731-g9ddd430.tar.xz`
+-- @treturn int build number: the commit's UTC time as `YYYYmmddHHMM`, or nil
+function Version:parsePixelBuild(str)
+    local build = str and str:match("%f[%d](%d%d%d%d%d%d%d%d%d%d%d%d)%-g%x+")
+    return tonumber(build)
+end
+
+--- Returns the Pixel build number of this install.
+-- @treturn int build number, or nil for an install without a build stamp
+function Version:getPixelBuild()
+    if not self.pixel_build then
+        local build_file = io.open("pixel-build", "r")
+        if build_file then
+            self.pixel_build = self:parsePixelBuild(build_file:read("*line"))
+            build_file:close()
+        end
+    end
+    return self.pixel_build
+end
+
+--- Formats a Pixel build number for display.
+-- @int build build number such as `202612230731`
+-- @treturn string for example `2026-12-23 07:31 UTC`, or `unknown`
+function Version:formatPixelBuild(build)
+    if not build or build == 0 then return "unknown" end
+    return (("%012d"):format(build):gsub("^(%d%d%d%d)(%d%d)(%d%d)(%d%d)(%d%d)$", "%1-%2-%3 %4:%5 UTC"))
+end
+
 --- Returns current version of KOReader.
 -- @treturn int version in the form of a 12 digit number such as `201511000982`
 -- @treturn string short git commit version hash such as `704d4238`

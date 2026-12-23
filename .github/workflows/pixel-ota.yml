@@ -1,0 +1,74 @@
+name: Pixel OTA
+
+# Builds the Kindle packages. On a push to `pixel` it also publishes them to the
+# `ota` release, where the Kindle's Update menu looks for new builds.
+
+on:
+  push:
+    branches:
+      - pixel
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Publish builds one at a time, in order.
+concurrency:
+  group: pixel-ota-${{ github.ref }}
+
+jobs:
+
+  ota:
+    name: Kindle builds
+    if: github.repository != 'koreader/koreader'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PIXEL_WORK: ${{ github.workspace }}/work
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rsync zip python3-xxhash python3-zstandard
+
+      - name: Build
+        run: |
+          source repo/pixel/env.sh
+          mkdir -p "$PIXEL_WORK/vendor" old ota
+          gh release download ota --pattern '*.kotasync' --dir old || echo "no earlier build"
+          for kind in hf pw2; do
+            tar="koreader-kindle$kind-$PIXEL_BASE_BUILD.tar.xz"
+            curl -fsSL --retry 3 -o "$PIXEL_WORK/vendor/$tar" "$PIXEL_BASE_RELEASE/$tar"
+            repo/pixel/deploy-kindle.sh "$kind"
+            list="old/koreader-pixel-kindle$kind-latest.kotasync"
+            previous=()
+            [ ! -f "$list" ] || previous=(--previous "$list")
+            python3 repo/pixel/tools/make_ota.py "$PIXEL_WORK/build/kindle$kind" "kindle$kind" ota "${previous[@]}"
+          done
+          xz --test ota/*.tar.xz
+          ls -l ota
+
+      - name: Publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/pixel'
+        run: |
+          # A prerelease, so it never shows up as the latest release.
+          gh release view ota >/dev/null 2>&1 || gh release create ota --prerelease --target "$GITHUB_SHA" \
+            --title "Kindle updates over Wi-Fi" \
+            --notes "Files for Menu > Update on the Kindle, replaced by every change. For a first install, use the zip from a normal release."
+          # Packages first, then the lists that point at them.
+          gh release upload ota ota/*.tar.xz --clobber
+          gh release upload ota ota/*.kotasync --clobber
+          # Keep the last three builds of each kind.
+          for kind in hf pw2; do
+            gh release view ota --json assets --jq '.assets[].name' |
+              { grep "^koreader-pixel-kindle$kind-.*\.tar\.xz$" || true; } | sort | head -n -3 |
+              while read -r name; do gh release delete-asset ota "$name" --yes; done
+          done

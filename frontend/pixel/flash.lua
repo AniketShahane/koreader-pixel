@@ -1,221 +1,132 @@
 --[[--
-Screen flashes: when the e-ink does a black "flashing" refresh.
+Screen flashes: keep the halftone dots, keep the screen clean, no black page.
 
-E-ink keeps faint traces of earlier pictures (ghosting), and the fast refresh the
-halftone dots use leaves specks. A flashing refresh (the whole area goes black,
-then the new picture) wipes all of that, but it's jarring. Stock KOReader flashes
-every 6th page, and the halftone transitions flashed after every animation.
+What the Kindle showed (video, Dec 23): no black flashes, but faint dotted
+copies of earlier pages' text stay between the lines. That residue is made by
+the dot animation itself: its frames were drawn with the fast 1-bit a2
+waveform, which leaves pixels a little off their true grey. Nothing non-
+flashing (REAGL) can pull them back, and a "clean only what changed" GC16
+partial (the previous version) skips them, because to the driver those pixels
+didn't change: they're meant to be white and are white in memory.
 
-Settings > Pixel theme > Screen flashes picks one of these styles:
+So the fix is at the source: the dot frames are now drawn with GL16, the
+proper 16-level non-flashing waveform (in night mode, the night REAGL one), which puts every
+pixel it touches at its real grey. No a2 means no a2 residue, so there's
+nothing that needs a flash. Each frame takes a little longer than a2.
 
-* classic  Like before: flash after every dot animation, and every 6th page.
-* never    (A) Never flash. After the dots, the page is redrawn with the
-           ghost-free REAGL waveform (Paperwhite 12 and other REAGL Kindles).
-* smart    (B) Like "never", but a ghost budget counts speck-prone drawing.
-           When it's high, one flash is saved for a moment the screen changes
-           anyway (opening a book, a new chapter, waking up). Very high: the
-           next big refresh flashes.
-* moments  (C) Flash only when opening a book, at a new chapter, and on wake.
-* white    (D) The dots fade to blank white paper, then the page draws cleanly.
-* soft     (E) The dots use the slower DU waveform, which leaves almost no
-           specks, then a REAGL redraw.
-* wiper    (F, default) After the dots, a black bar sweeps left to right. The
-           strip behind the bar gets the flashing clean-up, so the page ends
-           perfectly clean without the whole screen going black at once.
+Every other flashing refresh KOReader asks for (every 6th page, popups,
+opening books, sleep screen) is sent as the non-flashing twin: REAGL on the
+Paperwhite 12.
 
-Only refreshes that would flash are changed. A refresh you ask for (the full
-refresh gesture, rotating the screen) still flashes.
+Settings > Pixel theme > Screen flashes (pixel_flash_style):
+* smooth   (default) GL16 dots, no flashes.
+* classic  KOReader's normal black flashes, a2 dots.
+The full refresh gesture always does a real full flash (use it once to wipe
+residue left by older builds).
 ]]
 
-local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local logger = require("logger")
 local time = require("ui/time")
 local Screen = Device.screen
-local min, max, floor = math.min, math.max, math.floor
+
+local ffi = require("ffi")
 
 local Flash = {
     installed = false,
-    DEFAULT = "wiper",
-    STYLES = { "wiper", "smart", "never", "moments", "white", "soft", "classic" },
-    score = 0,              -- ghost budget (1 = one full-screen dot animation)
-    NATURAL_SCORE = 4,      -- smart: flash at the next natural moment from here
-    FORCE_SCORE = 12,       -- smart: flash at the next big refresh from here
-    flash_next = nil,       -- time a natural flash was asked for
-    FLASH_NEXT_S = 10,
+    DEFAULT = "smooth",
+    STYLES = { "smooth", "classic" },
+    user_full_until = nil,
 }
 
 function Flash.mode()
-    local m = G_reader_settings and G_reader_settings:readSetting("pixel_flash_mode")
+    local m = G_reader_settings and G_reader_settings:readSetting("pixel_flash_style")
     for _, s in ipairs(Flash.STYLES) do
         if s == m then return m end
     end
     return Flash.DEFAULT
 end
 
---- How the dot animation draws and cleans up: "flash" | "reagl" | "white" | "soft" | "wiper".
-function Flash.dotStyle()
-    local m = Flash.mode()
-    if m == "classic" then return "flash" end
-    if m == "white" or m == "soft" or m == "wiper" then return m end
-    return "reagl"
+-- The GL16 waveform id for this screen, or nil if we can't tell (then a2 is used).
+local function gl16()
+    local ok, v = pcall(function()
+        if Device:isMTK() then return ffi.C.MTK_WAVEFORM_MODE_GL16 end
+        if Device:isKindle() then return ffi.C.WAVEFORM_MODE_GL16 end
+    end)
+    if ok then return v end
 end
 
----------------------------------------------------------------------------
--- Natural moments: the screen changes completely anyway.
----------------------------------------------------------------------------
-
-function Flash.natural(why)
-    local m = Flash.mode()
-    if m == "moments" or (m == "smart" and Flash.score >= Flash.NATURAL_SCORE) then
-        logger.dbg("Pixel flash: natural moment", why, "score", Flash.score)
-        Flash.flash_next = time.now()
-    end
-end
-
----------------------------------------------------------------------------
--- The wiper bar (F)
----------------------------------------------------------------------------
-
---- Sweep a black bar left to right over the area. `new` is the final picture of
---- the area (8-bit copy). Each strip behind the bar gets a flashing refresh, so
---- the flash only ever shows inside the moving bar.
-function Flash.wipe(x, y, w, h, new)
-    local ffiUtil = require("ffi/util")
-    local steps = 10
-    local sw = max(8, floor(w / steps + 0.5))
-    local prev
-    local sx = x
-    while sx < x + w do
-        local cw = min(sw, x + w - sx)
-        Screen.bb:paintRect(sx, y, cw, h, Blitbuffer.COLOR_BLACK)
-        Screen:refreshA2(sx, y, cw, h)
-        if prev then
-            Screen.bb:blitFrom(new, prev.x, y, prev.x - x, 0, prev.w, h)
-            Screen:refreshFlashUI(prev.x, y, prev.w, h)
+--- Draw one halftone frame that is already in the screen buffer.
+function Flash.dotFrame(x, y, w, h)
+    if Flash.mode() ~= "classic" and Screen.mech_refresh then
+        -- Night mode: the driver doesn't load GL16 then; the normal partial refresh
+        -- picks the right night waveform (GLKW16) and update mode by itself.
+        if Screen.night_mode then return Screen:refreshPartial(x, y, w, h) end
+        local wf = gl16()
+        if wf then
+            local rx, ry, rw, rh = Screen:calculateRealCoordinates(x, y, w, h)
+            return Screen:mech_refresh(false, wf, rx, ry, rw, rh)
         end
-        prev = { x = sx, w = cw }
-        sx = sx + cw
-        ffiUtil.usleep(40000)
     end
-    if prev then
-        Screen.bb:blitFrom(new, prev.x, y, prev.x - x, 0, prev.w, h)
-        Screen:refreshFlashUI(prev.x, y, prev.w, h)
-    end
+    return Screen:refreshA2(x, y, w, h)
 end
 
---- White wipe (D): blank the area to white paper with the fast DU waveform.
-function Flash.blank(x, y, w, h)
-    Screen.bb:paintRect(x, y, w, h, Blitbuffer.COLOR_WHITE)
-    Screen:refreshFast(x, y, w, h)
-    Screen:refreshWaitForLast()
+-- A real full flash is let through for classic, and for the refresh gesture.
+local function realFlashAllowed()
+    if Flash.mode() == "classic" then return true end
+    return Flash.user_full_until ~= nil and time.now() < Flash.user_full_until
 end
 
----------------------------------------------------------------------------
--- Choosing the final refresh (called on every repaint, after any dots played)
----------------------------------------------------------------------------
-
-local function isFlashing(mode)
-    return mode == "full" or mode:find("flash") ~= nil
-end
-
-local function promote(stack)
-    for _, r in ipairs(stack) do r.mode = "full" end
-    Flash.score = 0
-    Flash.flash_next = nil
-end
-
---- stack: UIManager's refresh queue. played: dots were shown, over `frac` of the
---- screen, drawn in `style`.
-function Flash.finish(stack, played, frac, style)
-    local m = Flash.mode()
-    if m == "classic" then
-        -- The dots leave specks; a flashing refresh of the same area wipes them.
-        if played then
-            for _, r in ipairs(stack) do
-                if not isFlashing(r.mode) then r.mode = "flashui" end
-            end
-        end
-        return
-    end
-
-    local sw, sh = Screen:getWidth(), Screen:getHeight()
-    local area, flashing = 0, false
-    for _, r in ipairs(stack) do
-        area = area + r.region.w * r.region.h
-        if isFlashing(r.mode) then flashing = true end
-    end
-    area = min(1, area / (sw * sh))
-    local big = area >= 0.5
-
-    if Flash.flash_next and time.to_s(time.now() - Flash.flash_next) > Flash.FLASH_NEXT_S then
-        Flash.flash_next = nil
-    end
-
-    if flashing and big then
-        -- A flash someone asked for (full refresh gesture, rotation): it cleans everything.
-        Flash.score = 0
-        Flash.flash_next = nil
-        return
-    end
-    if big and (Flash.flash_next or (m == "smart" and Flash.score >= Flash.FORCE_SCORE)) then
-        logger.dbg("Pixel flash: one cleaning flash, score", Flash.score)
-        promote(stack)
-        return
-    end
-
-    if played then
+--- Called on every repaint, after any dots played (see transition.lua).
+function Flash.finish(stack, played)
+    if not played then return end
+    if Flash.mode() == "classic" then
         for _, r in ipairs(stack) do
-            -- wiper: the area is already clean, a plain refresh is enough.
-            -- everything else: REAGL ("partial" on REAGL Kindles) redraws without a flash.
-            r.mode = (style == "wiper") and "ui" or "partial"
+            if r.mode ~= "full" and not r.mode:find("flash") then r.mode = "flashui" end
         end
-        local weight = (style == "soft" and 0.4) or (style == "white" and 0.3)
-            or (style == "wiper" and 0) or 1
-        Flash.score = Flash.score + (frac or area) * weight
-    elseif big then
-        Flash.score = Flash.score + 0.03 * area
+        return
+    end
+    -- The dots ended on the real page (drawn with GL16), so the repaint's own
+    -- refresh would only redo it. Keep it only when KOReader asked for its periodic
+    -- clean-up (every 6th page and the like): then one REAGL pass, no flash.
+    local clean = false
+    for _, r in ipairs(stack) do
+        if r.mode == "full" or r.mode:find("flash") then clean = true end
+    end
+    if clean then
+        for _, r in ipairs(stack) do r.mode = "partial" end
+    else
+        for i = #stack, 1, -1 do stack[i] = nil end
     end
 end
-
----------------------------------------------------------------------------
--- Hooks
----------------------------------------------------------------------------
 
 function Flash.install()
     if Flash.installed then return end
     Flash.installed = true
-    local UIManager = require("ui/uimanager")
 
-    -- No flashing UI refreshes, and no "flash every 6th page", unless classic.
-    local orig_refresh = UIManager._refresh
-    function UIManager:_refresh(mode, region, dither)
-        if mode and Flash.mode() ~= "classic" then
-            if mode == "flashui" then mode = "ui"
-            elseif mode == "flashpartial" then mode = "partial" end
-            if mode == "partial" then self.refresh_counted = true end
+    local calm = {
+        refreshFullImp = Screen.refreshPartialImp,
+        refreshFlashPartialImp = Screen.refreshPartialImp,
+        refreshFlashUIImp = Screen.refreshUIImp,
+    }
+    for name, calm_fn in pairs(calm) do
+        local orig = Screen[name]
+        if type(orig) == "function" and type(calm_fn) == "function" then
+            Screen[name] = function(self, ...)
+                if realFlashAllowed() then return orig(self, ...) end
+                return calm_fn(self, ...)
+            end
+        else
+            logger.warn("Pixel flash: screen has no", name)
         end
-        return orig_refresh(self, mode, region, dither)
     end
+    logger.info("Pixel flash: installed, style", Flash.mode(), "GL16 id", tostring(gl16()))
 
-    -- Natural moments
-    local ReaderUI = require("apps/reader/readerui")
-    local orig_open = ReaderUI.showReader
-    function ReaderUI:showReader(...)
-        Flash.natural("open book")
-        return orig_open(self, ...)
-    end
-    local orig_close = UIManager.close
-    function UIManager:close(widget, ...)
-        if type(widget) == "table" and widget.name == "ScreenSaver" then Flash.natural("wake") end
-        return orig_close(self, widget, ...)
-    end
-    local ReaderToc = require("apps/reader/modules/readertoc")
-    local orig_pu = ReaderToc.onPageUpdate
-    function ReaderToc:onPageUpdate(pageno, ...)
-        local ok, start = pcall(self.isChapterStart, self, pageno)
-        if ok and start then Flash.natural("chapter") end
-        if orig_pu then return orig_pu(self, pageno, ...) end
+    local DeviceListener = require("device/devicelistener")
+    local orig_fr = DeviceListener.onFullRefresh
+    function DeviceListener:onFullRefresh(...)
+        Flash.user_full_until = time.now() + time.s(2)
+        return orig_fr(self, ...)
     end
 end
 

@@ -5,6 +5,7 @@ local ButtonDialog = require("ui/widget/buttondialog")
 local CheckButton = require("ui/widget/checkbutton")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
+local DriveLedger = require("pixel/driveledger")
 local DeviceListener = require("device/devicelistener")
 local DocSettings = require("docsettings")
 local DocumentRegistry = require("document/documentregistry")
@@ -1140,6 +1141,9 @@ function FileManager:showDeleteFileDialog(filepath, post_delete_callback, pre_de
     local is_file = isFile(file)
     local text = (is_file and _("Delete file permanently?") or _("Delete folder permanently?"))
         .. "\n\n" .. BD.filepath(file) .. "\n"
+    if DriveLedger.isFromDrive(file) then
+        text = text .. "\n" .. _("It stays in Google Drive, but won't sync back to this device.") .. "\n"
+    end
     local confirmbox
     confirmbox = ConfirmBox:new{
         text = text,
@@ -1177,6 +1181,7 @@ function FileManager.addMetadataArcCheckButton(confirmbox)
 end
 
 function FileManager:deleteFile(file, is_file)
+    local undelete = DriveLedger.deleting(file) -- so that Drive sync doesn't bring it back
     if is_file then
         local ok = os.remove(file)
         if ok then
@@ -1195,6 +1200,7 @@ function FileManager:deleteFile(file, is_file)
             return true
         end
     end
+    undelete()
     UIManager:show(InfoMessage:new{
         text = T(_("Failed to delete:\n%1"), BD.filepath(file)),
         icon = "notice-warning",
@@ -1205,7 +1211,9 @@ function FileManager:deleteSelectedFiles()
     local ok_files = {}
     for orig_file in pairs(self.selected_files) do
         local file_abs_path = ffiUtil.realpath(orig_file)
+        local undelete = file_abs_path and DriveLedger.deleting(file_abs_path)
         local ok = file_abs_path and os.remove(file_abs_path)
+        if undelete and not ok then undelete() end
         if ok then
             BookList.resetBookInfoCache(file_abs_path)
             DocSettings.updateLocation(file_abs_path) -- delete sdr
@@ -1343,7 +1351,10 @@ end
 --- A shortcut to execute mv.
 -- @treturn boolean result of mv command
 function FileManager:moveFile(from, to)
-    return ffiUtil.execute(self.mv_bin, from, to) == 0
+    local dest = lfs.attributes(to, "mode") == "directory" and ffiUtil.joinPath(to, ffiUtil.basename(from)) or to
+    local ok = ffiUtil.execute(self.mv_bin, from, to) == 0
+    if ok then DriveLedger.moved(from, dest) end
+    return ok
 end
 
 --- A shortcut to execute cp.

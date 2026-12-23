@@ -46,7 +46,13 @@ sentence of that book*.
   images…). Google Docs come down as EPUB and Google Slides as PDF. Links saved
   with your phone's "Save to Drive" share option become an EPUB of the article,
   images included. It never
-  deletes or overwrites, and it tells you which files it skipped.
+  overwrites, and it tells you which files it skipped.
+  **Books you delete stay deleted.** Deleting a book in KOReader leaves it in
+  Drive, and sync won't download it again. To get one back, use **Settings >
+  Pixel theme > Google Drive sync > Deleted books**, or upload it to Drive again.
+  A book that went missing any other way (say, removed over USB) is downloaded
+  again. Books you rename or move, in KOReader or in Drive, and exact copies
+  under another name aren't downloaded twice.
   **Automatic sync** (on by default, Settings > Pixel theme > Google Drive sync):
   new files show up on their own. The Kindle checks the folder when Wi-Fi
   connects, shortly after waking, and every 15 minutes while awake. It never
@@ -121,6 +127,16 @@ In short:
 6. For the dictionary: **Settings > Dictionary settings > Download dictionaries**
    (for example WordNet, for English).
 7. Add **DRM-free** books (EPUB etc.) to `documents`. Books bought from Amazon are locked and won't open.
+
+### Updating over Wi-Fi
+
+On the Kindle: **☰ menu > Update > Check for updates**. It only looks when you
+tap it, downloads just the files that changed, checks them, and asks before
+installing. Books, settings and your Claude key stay as they are.
+
+Every push to `pixel` builds and publishes an update
+(`.github/workflows/pixel-ota.yml`). Builds from before this feature need one
+last install by cable.
 
 ## Explain and Claude
 
