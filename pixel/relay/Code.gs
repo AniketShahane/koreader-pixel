@@ -5,12 +5,15 @@
  * that matter; the Kindle asks it for those, your next calendar events and one
  * article a day. Setup steps are in README.md next to this file.
  *
- * Privacy:
+ * Safety:
+ * - Messages arrive sealed. The key is on the phone and the Kindle only, so
+ *   neither this script nor anyone who gets into it can read them.
  * - Every request needs a secret key. The phone's key can only write, the
  *   Kindle's key can only read and mark messages done.
+ * - Keys are never shown or logged. The phone gets them once, for a code that
+ *   works for ten minutes and five tries.
  * - A message is deleted when you mark it done, when it leaves your phone's
  *   notification shade, or after 24 hours.
- * - Nothing you receive is ever written to the script's log.
  */
 
 /** Where the daily article comes from. `only` keeps links that contain it. */
@@ -23,32 +26,40 @@ const HOUR = 3600;
 const DAY = 24 * HOUR;
 const KEEP = DAY;          // seconds a message may stay here
 const MAX_NEEDS = 10;      // the Kindle shows five
-const MAX_TEXT = 500;      // characters of one message
+const MAX_BOX = 4000;      // characters of one sealed message
+const MAX_POST = 100000;   // characters of one request
+const PAIR_SECONDS = 600;
+const PAIR_TRIES = 5;
 const MAX_EVENTS = 6;
 const DAYS_AHEAD = 7;
 const CALENDAR_CACHE = 300; // seconds
 
-/** Run this once by hand. It makes the keys and prints them. */
+/** Run this once by hand. It ends with a code for the phone app. */
 function setup() {
-  const props = PropertiesService.getScriptProperties();
-  ['PHONE_KEY', 'KINDLE_KEY'].forEach((name) => {
-    if (!props.getProperty(name)) props.setProperty(name, newKey_());
-  });
   ScriptApp.getProjectTriggers()
     .filter((t) => t.getHandlerFunction() === 'hourly')
     .forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('hourly').timeBased().everyHours(1).create();
   hourly();
   CalendarApp.getAllCalendars(); // asks for calendar access now, not later
-  console.log('Kindle: put this after your web app address:  ?key=' + props.getProperty('KINDLE_KEY'));
-  console.log('Phone key:  ' + props.getProperty('PHONE_KEY'));
+  pair();
 }
 
-/** Lost the Kindle or the phone? Run this, then setup() again. Old keys stop working. */
-function resetKeys() {
+/** Run this to connect a phone. Whatever was connected before stops working. */
+function pair() {
+  // Eight digits from a random UUID, without favouring any of them
+  const code = String(parseInt(newKey_().slice(0, 12), 16) % 100000000).padStart(8, '0');
+  PropertiesService.getScriptProperties().setProperty('pairing',
+    JSON.stringify({ code, until: now_() + PAIR_SECONDS, tries: 0 }));
+  console.log('Type this code in the phone app within 10 minutes:  ' + code);
+}
+
+/** Lost the Kindle or the phone? Run this. Every key stops working at once. */
+function disconnectAll() {
   const props = PropertiesService.getScriptProperties();
-  props.deleteProperty('PHONE_KEY');
-  props.deleteProperty('KINDLE_KEY');
+  withLock_(() => Object.keys(readAll_())
+    .filter((k) => k !== 'read' && k !== 'seen')
+    .forEach((k) => props.deleteProperty(k)));
 }
 
 /** Runs every hour: forget old messages, and find today's article. */
@@ -83,13 +94,38 @@ function doGet(e) {
 
 // ----------------------------------------------------------------- the phone
 
+/** The phone trades the code from pair() for new keys, once. */
+function redeem_(code, now) {
+  return withLock_(() => {
+    const props = PropertiesService.getScriptProperties();
+    const p = parse_(props.getProperty('pairing'));
+    if (!p || now > p.until || p.tries >= PAIR_TRIES) {
+      props.deleteProperty('pairing');
+      return { error: 'expired' };
+    }
+    if (String(code) !== p.code) {
+      p.tries += 1;
+      props.setProperty('pairing', JSON.stringify(p));
+      return { error: 'code' };
+    }
+    props.deleteProperty('pairing');
+    // A new phone means a new sealing key, so older messages can't be opened
+    Object.keys(readAll_()).filter((k) => /^(m_|phone$|done$)/.test(k)).forEach((k) => props.deleteProperty(k));
+    const keys = { PHONE_KEY: newKey_(), KINDLE_KEY: newKey_() };
+    props.setProperties(keys);
+    return { phone: keys.PHONE_KEY, kindle: keys.KINDLE_KEY };
+  });
+}
+
 /**
- * POST { key, waiting, needs: [{ id, who, app, text, at }] }
+ * POST { key, waiting, needs: [{ id, at, box }] }, or { pair: code }
  * `needs` is everything important on the phone right now, so a message you
  * dealt with on the phone also leaves the Kindle.
  */
 function doPost(e) {
-  const d = parse_(e && e.postData && e.postData.contents);
+  const body = String((e && e.postData && e.postData.contents) || '');
+  const d = body.length <= MAX_POST ? parse_(body) : null;
+  if (d && d.pair) return reply_(redeem_(d.pair, now_()));
   if (!d || !allowed_(d.key, 'PHONE_KEY')) return reply_({ error: 'key' });
   if (!Array.isArray(d.needs)) return reply_({ error: 'needs' });
   const now = now_();
@@ -99,15 +135,11 @@ function doPost(e) {
     const done = parse_(old.done) || {};
     const fresh = {};
     d.needs
-      .filter((m) => m && goodId_(m.id) && !done[m.id] && m.who)
-      .map((m) => ({
-        id: m.id,
-        who: cut_(m.who, 60),
-        app: cut_(m.app, 30),
-        text: cut_(m.text, MAX_TEXT),
-        at: Math.min(Math.floor(Number(m.at)) || now, now),
-      }))
-      .filter((m) => now - m.at < KEEP)
+      .filter((m) => m && goodId_(m.id) && !done[m.id] && Number.isInteger(m.at)
+        && typeof m.box === 'string' && m.box.length <= MAX_BOX && /^[A-Za-z0-9+/=]+$/.test(m.box))
+      // `at` is sealed into the box too, so it must arrive on the Kindle unchanged
+      .map((m) => ({ id: m.id, at: m.at, box: m.box }))
+      .filter((m) => now - m.at < KEEP && m.at < now + HOUR)
       .sort((a, b) => b.at - a.at)
       .slice(0, MAX_NEEDS)
       .forEach((m) => { fresh['m_' + m.id] = JSON.stringify(m); });
@@ -237,7 +269,11 @@ function parse_(s) {
 function readAll_() { return PropertiesService.getScriptProperties().getProperties(); }
 function allowed_(key, name) {
   const real = PropertiesService.getScriptProperties().getProperty(name);
-  return Boolean(real) && key === real;
+  // Compare hashes, so the time it takes says nothing about the key
+  return Boolean(real) && typeof key === 'string' && hash_(key) === hash_(real);
+}
+function hash_(s) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
 }
 function reply_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);

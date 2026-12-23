@@ -49,7 +49,11 @@ const ctx = vm.createContext({
   },
   CalendarApp: { getAllCalendars: () => g.calendars, GuestStatus: { NO: 'NO' } },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ setMimeType: () => JSON.parse(s) }) },
-  Utilities: { getUuid: () => require('crypto').randomUUID(), formatDate: (d) => d.toISOString().slice(0, 10) },
+  Utilities: {
+    DigestAlgorithm: { SHA_256: 'sha256' }, base64Encode: (b) => b.toString('base64'),
+    computeDigest: (a, t) => require('crypto').createHash(a).update(t).digest(),
+    getUuid: () => require('crypto').randomUUID(), formatDate: (d) => d.toISOString().slice(0, 10),
+  },
   Session: { getScriptTimeZone: () => 'UTC' },
   UrlFetchApp: { fetch: (u) => { if (!g.feeds[u]) throw new Error('down'); return { getContentText: () => g.feeds[u] }; } },
   XmlService: { parse: (x) => ({ getRootElement: () => el(x) }) },
@@ -58,7 +62,9 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, 'Code.gs'), 'utf8'), ctx);
 
 const get = (o = {}) => ctx.doGet({ parameter: { key: g.props.KINDLE_KEY, ...o } });
 const post = (o) => ctx.doPost({ postData: { contents: JSON.stringify({ key: g.props.PHONE_KEY, ...o }) } });
-const msg = (id, o = {}) => ({ id, who: 'Maya', app: 'Messages', text: 'Call me', at: g.now - 60, ...o });
+const msg = (id, o = {}) => ({ id, box: 'c2VhbGVk', at: g.now - 60, ...o });
+const redeem = (pair) => ctx.doPost({ postData: { contents: JSON.stringify({ pair }) } });
+const code = () => g.logs[g.logs.length - 1].match(/\d{8}$/)[0];
 const rss = (...links) => links.map((l) => `<item><title>T ${l}</title><link>${l}</link></item>`).join('');
 const same = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b);
 
@@ -69,7 +75,20 @@ g.feeds['https://www.quantamagazine.org/feed/'] = rss('https://q/1', 'https://q/
 g.feeds['https://aeon.co/feed.rss'] = rss('https://aeon.co/videos/x', 'https://aeon.co/essays/a');
 ctx.setup(); ctx.setup();
 same(g.triggers, ['hourly']);
-assert(/^[0-9a-f]{32}$/.test(g.props.KINDLE_KEY) && g.props.KINDLE_KEY !== g.props.PHONE_KEY);
+
+// A code gives the keys once; before that there are none
+assert(!g.props.KINDLE_KEY && !g.props.PHONE_KEY);
+const keys = redeem(code());
+assert(/^[0-9a-f]{32}$/.test(keys.kindle) && /^[0-9a-f]{32}$/.test(keys.phone) && keys.kindle !== keys.phone);
+assert.strictEqual(redeem(code()).error, 'expired');
+// Five wrong tries, or ten minutes, and it's gone, even for the right code
+ctx.pair();
+for (let i = 0; i < 5; i++) assert.strictEqual(redeem('x' + i).error, 'code');
+assert.strictEqual(redeem(code()).error, 'expired');
+ctx.pair();
+g.now += 601;
+assert.strictEqual(redeem(code()).error, 'expired');
+assert.strictEqual(g.props.KINDLE_KEY, keys.kindle); // failed tries change nothing
 
 // Each key does only its own job
 assert.strictEqual(ctx.doGet({ parameter: { key: g.props.PHONE_KEY } }).error, 'key');
@@ -78,11 +97,11 @@ assert.strictEqual(ctx.doPost({ postData: { contents: 'not json' } }).error, 'ke
 assert.strictEqual(post({}).error, 'needs');
 
 // Messages: newest first, dealt with on the phone = gone, bad ones refused
-post({ waiting: 14, needs: [msg('a', { at: g.now - 600 }), msg('b'), msg('bad id!'), msg('c', { who: '' }), msg('old', { at: g.now - 90000 })] });
-let r = get();
-same(r.needs.map((m) => m.id), ['b', 'a']);
-assert.strictEqual(r.waiting, 14);
-assert.strictEqual(r.phone_at, g.now);
+post({ waiting: 14, needs: [msg('a', { at: g.now - 600 }), msg('b'), msg('bad id!'), msg('c', { box: '<b>' }), msg('e', { box: 7 }), msg('f', { at: 'x' }), msg('g', { at: g.now + 9999 }), msg('old', { at: g.now - 90000 })] });
+let q = get();
+same(q.needs.map((m) => m.id), ['b', 'a']);
+assert.strictEqual(q.waiting, 14);
+assert.strictEqual(q.phone_at, g.now);
 post({ waiting: 2, needs: [msg('a', { at: g.now - 600 })] });
 same(get().needs.map((m) => m.id), ['a']);
 
@@ -97,12 +116,13 @@ ctx.hourly();
 assert(!Object.keys(g.props).some((k) => k.startsWith('m_')));
 assert.strictEqual(g.props.done, '{}');
 
-// Long, wide text stays inside Google's limit and never splits an emoji
-post({ needs: Array.from({ length: 30 }, (_, i) => msg('n' + i, { text: '👋🏽'.repeat(900), at: g.now - i })) });
-r = get();
+// Too many, too long, too big
+post({ needs: Array.from({ length: 15 }, (_, i) => msg('n' + i, { box: 'A'.repeat(i === 3 ? 4001 : 4000), at: g.now - i })) });
+let r = get();
 assert.strictEqual(r.needs.length, 10);
-assert.strictEqual(r.needs[0].id, 'n0');
-assert(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(r.needs[0].text));
+assert(!r.needs.some((m) => m.id === 'n3'));
+same(r.needs[0], { id: 'n0', at: g.now, box: 'A'.repeat(4000) });
+assert.strictEqual(post({ needs: [msg('z', { box: 'A'.repeat(100001) })] }).error, 'key');
 
 // Calendar: ticked calendars only, no declined events or doubles, soonest first
 const shared = event({ id: 'x', title: 'Dentist', start: g.now + 3600, end: g.now + 7200 });
@@ -133,12 +153,20 @@ g.now += 86400;
 ctx.hourly();
 assert(get().read.url);
 
-// New keys lock the old ones out
+// Connecting again locks the old keys out and drops the old messages
+post({ needs: [msg('left')] });
 const lost = g.props.KINDLE_KEY;
-ctx.resetKeys(); ctx.setup();
+ctx.pair();
+redeem(code());
 assert.strictEqual(ctx.doGet({ parameter: { key: lost } }).error, 'key');
+same(get().needs, []);
+ctx.disconnectAll();
+assert.strictEqual(ctx.doGet({ parameter: { key: undefined } }).error, 'key');
+assert.deepStrictEqual(Object.keys(g.props).sort(), ['read', 'seen']);
+ctx.pair();
+redeem(code());
 
-// No message text in the log
-assert(!g.logs.join().includes('Call me'));
+// No key was ever logged
+assert(!/[0-9a-f]{32}/.test(g.logs.join()));
 console.log('relay: all good');
 module.exports = { ctx, g }; // for trying the script behind a real web server

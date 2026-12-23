@@ -1,19 +1,22 @@
 --[[--
 The dashboard: what you see when you press power, before the book.
 
-    9:42                     (the sky as it is now, in halftone dots)
-    TUE 22 DECEMBER
-    41° CLEAR, RAIN AT 2
+    9:42                | (a strip of the sky as
+    WED 23 DEC, 41° CLEAR |  it is now, in dots)
     [2 NEED YOU]
     MAYA  MESSAGES                     12 MIN
-    Can you call me before 11? ...
+    Can you call me before 11? It's about
+    the flat.
     ------------------------------------------
     11:00  DENTIST                  IN 1 H 18
+    ------------------------------------------
+    ONE GOOD READ, QUANTA      [SAVE AS BOOK]
     ▶ CONTINUE MOBY DICK              LIBRARY
 
-Without a message feed it shows the next 12 hours of weather instead.
-It's painted from saved data right away; fresh data replaces it when Wi-Fi is
-up (see pixel/brief.lua). All sizes are in design px on a 618 px wide screen.
+Messages lead. The weather is one line and a strip of sky; tap the strip for the
+next 12 hours. It's painted from saved data right away; fresh data replaces it
+when Wi-Fi is up (see pixel/brief.lua). All sizes are in design px on a 618 px
+wide screen.
 ]]
 
 local BookList = require("ui/widget/booklist")
@@ -36,6 +39,8 @@ local Screen = Device.screen
 local floor, max, min = math.floor, math.max, math.min
 local DESIGN_W = 618
 local GREY = Theme.muted
+local HEAD = 120       -- height of the strip at the top
+local HEAD_TEXT = 262  -- width of its black part, with the clock
 
 local Dashboard = InputContainer:extend{
     name = "PixelDashboard",
@@ -105,15 +110,14 @@ function Dashboard.fullMoonWords(now)
     if s < 6 * 86400 then return "FULL MOON " .. DAYS[os.date("*t", now + s).wday] end
 end
 
---- "41° CLEAR, RAIN AT 2 PM"
+--- "41° CLEAR", and what's about to change ("RAIN AT 2 PM") or nil
 function Dashboard.weatherWords(w, now)
     local s = Dashboard.degrees(w.c) .. " " .. SKY_WORDS[w.kind]
     if w.change then
         local at = Dashboard.clock(w.change.t, true)
-        return w.change.stops and (s .. " UNTIL " .. at) or (s .. ", " .. SKY_WORDS[w.change.kind] .. " AT " .. at)
+        return s, w.change.stops and (SKY_WORDS[w.kind] .. " UNTIL " .. at) or (SKY_WORDS[w.change.kind] .. " AT " .. at)
     end
-    local moon = w.night and (w.kind == "clear" or w.kind == "partly") and Dashboard.fullMoonWords(now)
-    return moon and (s .. ", " .. moon) or s
+    return s, w.night and (w.kind == "clear" or w.kind == "partly") and Dashboard.fullMoonWords(now) or nil
 end
 
 ---------------------------------------------------------------------------
@@ -232,64 +236,78 @@ end
 
 function Dashboard:paintAll(bb, x, y)
     local now = self.now_func()
-    local P = function(n) return self:P(n) end
-    local weather = Brief.weatherNow(now)
-
-    -- The sky. Without a forecast: a calm one that at least matches the hour.
-    local hour = os.date("*t", now).hour
-    local sky = weather or { kind = "clear", night = hour < 7 or hour >= 19, day = (hour - 7) / 12 }
-    local pic = Scene.render(self.width, { kind = sky.kind, night = sky.night, day = sky.day, moon = Brief.moon(now) })
-    bb:blitFrom(pic, x, y, 0, 0, pic:getWidth(), pic:getHeight())
-
-    -- Clock, and the date and weather on a black label
-    self:put(bb, Dashboard.clock(now), "vt", 112, x + P(26), y + P(12), 88, { color = Theme.paper })
-    local d = os.date("*t", now)
-    local lines = { string.format("%s %d %s", DAYS[d.wday]:sub(1, 3), d.day, MONTHS[d.month]) }
-    if weather then lines[2] = Dashboard.weatherWords(weather, now) end
-    local widest = 0
-    for i, l in ipairs(lines) do
-        local t = self:text(l, "vt", 26, Theme.paper)
-        widest = max(widest, t:getSize().w)
-        lines[i] = t
-    end
-    bb:paintRect(x + P(20), y + P(108), widest + P(16), P(28) * #lines + P(4), Theme.ink)
-    for i, t in ipairs(lines) do
-        t:paintTo(bb, x + P(28), y + P(110) + P(28) * (i - 1) + floor((P(28) - t:getSize().h) / 2))
-        t:free()
-    end
-
-    if not Brief.getPlace() then self:paintNoPlace(bb, x, y)
+    self:paintHead(bb, x, y, now)
+    if self.forecast then self:paintForecast(bb, x, y, now)
     elseif Brief.hasFeed() then self:paintFeed(bb, x, y, now)
-    else self:paintForecast(bb, x, y, now) end
+    else self:paintNoFeed(bb, x, y, now) end
     self:paintBar(bb, x, y)
     if self.opened then self:paintMessage(bb, x, y, now) end
 end
 
--- First run: we need to know which town's weather to show.
-function Dashboard:paintNoPlace(bb, x, y)
+-- The strip at the top: clock, date and weather on black, and a strip of sky.
+function Dashboard:paintHead(bb, x, y, now)
     local P = function(n) return self:P(n) end
-    self:put(bb, "WHERE ARE YOU?", "vt", 66, x + P(26), y + P(456), 60)
-    self:put(bb, "Name your town once, and this picture", "mono", 19, x + P(26), y + P(528), 29)
-    self:put(bb, "follows the weather outside.", "mono", 19, x + P(26), y + P(557), 29)
-    local w, h, by = P(230), P(60), y + P(610)
-    Paint.notchedFill(bb, x + P(26), by, w, h, Theme.ink, P(5))
-    self:put(bb, "SET MY TOWN", "vt", 28, x + P(26) + floor(w / 2), by, 60, { color = Theme.paper, align = "center" })
-    self:target(x + P(26), by, w, h, function() Dashboard.askPlace() end)
+    local weather = Brief.weatherNow(now)
+    -- Without a forecast: a calm sky that at least matches the hour
+    local hour = os.date("*t", now).hour
+    local sky = weather or { kind = "clear", night = hour < 7 or hour >= 19, day = (hour - 7) / 12 }
+    local pic, shore = Scene.render(self.width, { kind = sky.kind, night = sky.night, day = sky.day, moon = Brief.moon(now) })
+    local h, tw = P(HEAD), P(HEAD_TEXT)
+    bb:paintRect(x, y, self.width, h, Theme.ink)
+    -- The part just above the shore: sun or moon, mountains and pines
+    local art_w = self.width - tw
+    bb:blitFrom(pic, x + tw, y, self.width - art_w, shore - h, art_w, h)
+
+    local d = os.date("*t", now)
+    local words, change
+    if weather then words, change = Dashboard.weatherWords(weather, now) end
+    self:put(bb, Dashboard.clock(now), "vt", 92, x + P(24), y + P(8), 72, { color = Theme.paper })
+    self:put(bb, string.format("%s %d %s", DAYS[d.wday]:sub(1, 3), d.day, MONTHS[d.month]:sub(1, 3)) .. (words and ", " .. words or ""),
+        "vt", 23, x + P(26), y + P(83), 26, { color = Theme.paper, max_width = tw - P(32) })
+    local note = not Brief.getPlace() and "SET MY TOWN" or change
+    if note then
+        local t = self:text(note, "vt", 22, Theme.paper)
+        local w = t:getSize().w + P(20)
+        bb:paintRect(x + self.width - w, y + h - P(30), w, P(30), Theme.ink)
+        t:paintTo(bb, x + self.width - w + P(10), y + h - P(30) + floor((P(30) - t:getSize().h) / 2))
+        t:free()
+    end
+    self:target(x, y, self.width, h, function()
+        if not Brief.getPlace() then return Dashboard.askPlace() end
+        self.forecast = not self.forecast
+        UIManager:setDirty(self, "ui")
+    end)
 end
 
--- No message feed: the next 12 hours as columns of dots.
+-- Before the phone is connected
+function Dashboard:paintNoFeed(bb, x, y)
+    local P = function(n) return self:P(n) end
+    local left = x + P(26)
+    self:put(bb, "CONNECT YOUR PHONE", "vt", 58, left, y + P(170), 56)
+    for i, l in ipairs{ "The messages that need you, and your", "calendar, will be listed here.", "",
+        "Open Quiet on your phone, tap", "Connect Kindle, and type its code here." } do
+        self:put(bb, l, "mono", 19, left, y + P(240) + P(29) * (i - 1), 29)
+    end
+    local w, h, by = P(230), P(60), y + P(410)
+    Paint.notchedFill(bb, left, by, w, h, Theme.ink, P(5))
+    self:put(bb, "TYPE THE CODE", "vt", 28, left + floor(w / 2), by, 60, { color = Theme.paper, align = "center" })
+    self:target(left, by, w, h, function() Dashboard.connectPhone() end)
+end
+
+-- Tapping the sky: the next 12 hours as columns of dots.
 function Dashboard:paintForecast(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local left, inner = x + P(26), self.width - 2 * P(26)
+    local top = y + P(HEAD + 40)
     local hours = Brief.hours(now, 12)
-    self:tag(bb, #hours > 0 and "NEXT 12 HOURS" or "NO FORECAST YET", left, y + P(400))
+    self:tag(bb, #hours > 0 and "NEXT 12 HOURS" or "NO FORECAST YET", left, top)
     if #hours == 0 then
-        self:put(bb, "It arrives the next time Wi-Fi is on.", "mono", 19, left, y + P(446), 29)
+        self:put(bb, "It arrives the next time Wi-Fi is on.", "mono", 19, left, top + P(46), 29)
     else
         local lo, hi, any_wet = math.huge, -math.huge, false
         for _, h in ipairs(hours) do lo, hi = min(lo, h.c), max(hi, h.c) end
         local step, r = P(12), P(5.2)
-        local base, col = y + P(590), inner / 12
+        local base, col = top + P(190), inner / 12
         for i, h in ipairs(hours) do
             local kind = Brief.kind(h.code)
             local wet = kind == "rain" or kind == "storm" or kind == "snow"
@@ -308,17 +326,15 @@ function Dashboard:paintForecast(bb, x, y, now)
         self:put(bb, string.format("HIGH %s, LOW %s%s", Dashboard.degrees(hi), Dashboard.degrees(lo),
             any_wet and ". SOLID DOTS ARE RAIN OR SNOW" or ""), "vt", 22, left, base + P(36), 24, { color = GREY })
     end
-    self:rule(bb, left, y + P(666), inner)
-    local sun = Brief.sun(now)
-    local rows = {}
+    self:rule(bb, left, top + P(266), inner)
+    local rows, sun, moon = {}, Brief.sun(now), Dashboard.fullMoonWords(now)
     if sun then table.insert(rows, { "SUNRISE " .. Dashboard.clock(sun.rise), "SUNSET " .. Dashboard.clock(sun.set) }) end
-    local moon = Dashboard.fullMoonWords(now)
-    if moon then table.insert(rows, { moon, "" })
-    elseif self.book and self.book.percent then table.insert(rows, { "YOUR BOOK", floor(self.book.percent * 100 + 0.5) .. "% READ" }) end
+    if moon then table.insert(rows, { moon, "" }) end
     for i, row in ipairs(rows) do
-        self:put(bb, row[1], "vt", 26, left, y + P(676) + P(32) * (i - 1), 32)
-        self:put(bb, row[2], "vt", 26, left + inner, y + P(676) + P(32) * (i - 1), 32, { align = "right" })
+        self:put(bb, row[1], "vt", 26, left, top + P(276) + P(32) * (i - 1), 32)
+        self:put(bb, row[2], "vt", 26, left + inner, top + P(276) + P(32) * (i - 1), 32, { align = "right" })
     end
+    self:put(bb, "TAP THE SKY TO GO BACK", "vt", 22, left, y + self.height - P(110), 28, { color = GREY })
 end
 
 function Dashboard:paintEvents(bb, left, yy, inner, now, n)
@@ -374,73 +390,80 @@ end
 function Dashboard:paintFeed(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local left, inner = x + P(26), self.width - 2 * P(26)
-    local needs = Brief.needs(now)
+    local bottom = y + self.height - P(70)
+    local needs, read = Brief.needs(now), Brief.read()
     -- Old data says so, instead of pretending to be current
     local stale = now - needs.at > 15 * 60 and ("AS OF " .. (sameDay(needs.at, now) and "" or os.date("%a ", needs.at):upper())
         .. Dashboard.clock(needs.at)) or nil
     local quiet = needs.phone_at and needs.phone_at > 0 and now - needs.phone_at > Brief.PHONE_QUIET
-    if quiet then stale = "NO WORD FROM PHONE SINCE " .. os.date("%a", needs.phone_at):upper() end
-    local read = Brief.read()
-
-    if needs.phone_at == 0 then -- calendar only: the phone isn't connected yet
-        local yy = y + P(446)
-        self:put(bb, #Brief.events(now, 1) > 0 and "COMING UP" or "NOTHING PLANNED", "vt", 66, left, yy, 60)
-        self:put(bb, stale or "", "vt", 22, left + inner, yy, 60, { align = "right", color = GREY })
-        yy = self:paintEvents(bb, left, yy + P(76), inner, now, read and 4 or 6)
-        if read then self:paintRead(bb, left, yy, inner, read) end
-        return
-    end
-
-    if #needs.list == 0 then
-        local yy = y + P(446)
-        self:put(bb, "NOTHING NEEDS YOU", "vt", 66, left, yy, 60)
-        yy = yy + P(70)
-        local line = quiet and "" or needs.waiting == 0 and "Your phone is quiet."
-            or (needs.waiting == 1 and "1 notification can wait." or needs.waiting .. " notifications can wait.")
-        self:put(bb, line, "mono", 19, left, yy, 29)
-        self:put(bb, stale or "", "vt", 22, left + inner, yy, 29, { align = "right", color = GREY })
-        yy = yy + P(49)
-        self:rule(bb, left, yy, inner)
-        yy = self:paintEvents(bb, left, yy + P(14), inner, now, read and 3 or 4)
-        if read then self:paintRead(bb, left, yy, inner, read) end
-        return
-    end
-
+    if needs.locked > 0 then stale = "CAN'T OPEN " .. needs.locked .. ". CONNECT YOUR PHONE AGAIN"
+    elseif quiet then stale = "NO WORD FROM PHONE SINCE " .. os.date("%a", needs.phone_at):upper() end
     local n = #needs.list
-    -- More messages: start higher, over the lake, and show fewer events
-    local yy = y + P(384 - max(0, n - 3) * 24)
+    local read_h = read and 72 or 0
+    local yy = y + P(HEAD + 20)
+
+    if n == 0 then
+        -- phone_at 0: calendar only, the phone isn't connected yet
+        local head, line = "NOTHING NEEDS YOU", nil
+        if needs.phone_at == 0 then head = #Brief.events(now, 1) > 0 and "COMING UP" or "NOTHING PLANNED"
+        elseif not quiet then
+            line = needs.waiting == 0 and "Your phone is quiet."
+                or (needs.waiting == 1 and "1 notification can wait." or needs.waiting .. " notifications can wait.")
+        end
+        self:put(bb, stale or "", "vt", 22, left + inner, yy, 26, { align = "right", color = GREY })
+        yy = yy + P(30)
+        self:put(bb, head, "vt", 66, left, yy, 60)
+        yy = yy + P(70)
+        if line then
+            self:put(bb, line, "mono", 19, left, yy, 29)
+            yy = yy + P(29)
+        end
+        yy = yy + P(24)
+        if #Brief.events(now, 1) > 0 then
+            self:rule(bb, left, yy, inner)
+            yy = self:paintEvents(bb, left, yy + P(14), inner, now, 8)
+        end
+        if read then self:paintRead(bb, left, bottom - P(72), inner, read) end
+        return
+    end
+
     self:tag(bb, needs.total == 1 and "1 NEEDS YOU" or needs.total .. " NEED YOU", left, yy)
-    if stale then
-        local t = self:text(stale, "vt", 22, GREY)
-        bb:paintRect(left + inner - t:getSize().w - P(8), yy, t:getSize().w + P(8), P(30), Theme.paper)
-        t:paintTo(bb, left + inner - t:getSize().w, yy + floor((P(30) - t:getSize().h) / 2))
-        t:free()
-    end
-    yy = yy + P(36)
-    if n > 2 then bb:paintRect(x, yy - P(3), self.width, y + P(441) - yy + P(3), Theme.paper) end
+    self:put(bb, stale or (needs.waiting > 0 and (needs.waiting == 1 and "1 OTHER CAN WAIT" or needs.waiting .. " OTHERS CAN WAIT")) or "",
+        "vt", 22, left + inner, yy, 30, { align = "right", color = GREY })
+    yy = yy + P(44)
+    -- Messages share what's left once three events and the article have their place
     local hide = G_reader_settings:isTrue("pixel_dash_hide_text")
+    local events = min(3, #Brief.events(now, 3))
+    local room = (bottom - yy) / self.f - read_h - (events > 0 and 20 + 32 * events or 0) - 6
+    local lines = max(1, min(5, floor((room / n - 50) / 27)))
+    local face = Font:getFace(Theme.fonts.mono, P(19) / (Screen:scaleBySize(1000) / 1000))
     for _, m in ipairs(needs.list) do
-        local aw = self:put(bb, Dashboard.ago(now - m.at), "vt", 22, left + inner, yy + P(4), 28, { align = "right", color = GREY })
-        local ww = self:put(bb, Theme.upper(m.who), "vt", 28, left, yy + P(4), 28, { max_width = inner * 0.6 })
-        self:put(bb, Theme.upper(m.app), "vt", 22, left + ww + P(10), yy + P(4), 28,
+        local top = yy
+        local aw = self:put(bb, Dashboard.ago(now - m.at), "vt", 22, left + inner, yy, 34, { align = "right", color = GREY })
+        local ww = self:put(bb, Theme.upper(m.who), "vt", 34, left, yy, 34, { max_width = inner * 0.6 })
+        self:put(bb, Theme.upper(m.app), "vt", 22, left + ww + P(10), yy, 36,
             { color = GREY, max_width = inner - ww - aw - P(30) })
-        self:put(bb, hide and "Tap to read" or m.text:gsub("%s+", " "), "mono", 16, left, yy + P(32), 22,
-            { max_width = inner, color = hide and GREY or nil })
-        self:target(x, yy, self.width, P(58), function() self:open(m) end)
-        yy = yy + P(58)
+        yy = yy + P(35)
+        if hide or m.text == "" then
+            self:put(bb, hide and "Tap to read" or "", "mono", 19, left, yy, 27, { color = GREY })
+            yy = yy + P(27)
+        else
+            local body = TextBoxWidget:new{
+                text = m.text:gsub("%s+", " "), width = inner, height = P(27) * lines + P(4), height_adjust = true,
+                height_overflow_show_ellipsis = true, face = face, line_height = 0.12,
+            }
+            body:paintTo(bb, left, yy)
+            yy = yy + body:getSize().h
+            body:free()
+        end
+        yy = yy + P(14)
+        self:target(x, top - P(6), self.width, yy - top, function() self:open(m) end)
     end
-    local bottom = y + self.height - P(70)
-    if n > 3 then read = nil end -- no space, and enough to deal with already
-    local room = floor((bottom - yy - P(read and 90 or 56)) / P(32))
-    if room > 0 and #Brief.events(now, 1) > 0 then
-        self:rule(bb, left, yy + P(9), inner)
-        yy = self:paintEvents(bb, left, yy + P(20), inner, now, min(read and 3 or 4, room))
+    if events > 0 then
+        self:rule(bb, left, yy, inner)
+        yy = self:paintEvents(bb, left, yy + P(11), inner, now, max(1, min(6, floor((bottom - yy - P(14 + read_h)) / P(32)))))
     end
-    if read then yy = self:paintRead(bb, left, yy, inner, read) end
-    if needs.waiting > 0 and yy + P(34) < bottom then
-        self:put(bb, needs.waiting == 1 and "1 OTHER CAN WAIT" or needs.waiting .. " OTHERS CAN WAIT", "vt", 22,
-            left, yy + P(8), 26, { color = GREY })
-    end
+    if read then self:paintRead(bb, left, bottom - P(72), inner, read) end
 end
 
 function Dashboard:paintBar(bb, x, y)
@@ -464,7 +487,7 @@ function Dashboard:paintMessage(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local m = self.opened
     self.targets = {}
-    local px, py, pw, ph = x + P(26), y + P(200), self.width - P(52), P(530)
+    local px, py, pw, ph = x + P(26), y + P(HEAD + 58), self.width - P(52), P(552)
     Paint.notchedFill(bb, px, py, pw, ph, Theme.ink, P(5))
     Paint.notchedFill(bb, px + P(5), py + P(5), pw - P(10), ph - P(10), Theme.paper, P(5))
     local left, inner = px + P(29), pw - P(58)
@@ -473,7 +496,7 @@ function Dashboard:paintMessage(bb, x, y, now)
     self:put(bb, Dashboard.ago(now - m.at):gsub("^(%d.*)$", "%1 AGO"), "vt", 24, left + inner, py + P(26), 28, { color = GREY, align = "right" })
     self:put(bb, Theme.upper(m.who), "vt", 52, left, py + P(58), 50, { max_width = inner })
     local body = TextBoxWidget:new{
-        text = m.text, width = inner, height = P(272), height_adjust = true, height_overflow_show_ellipsis = true,
+        text = m.text, width = inner, height = P(294), height_adjust = true, height_overflow_show_ellipsis = true,
         face = Font:getFace(Theme.fonts.mono, P(21) / (Screen:scaleBySize(1000) / 1000)), line_height = 0.35,
     }
     body:paintTo(bb, left, py + P(120))
@@ -513,7 +536,8 @@ function Dashboard:onTapDash(_, ges)
 end
 
 function Dashboard:onSwipeDash()
-    if self.opened then self:open(nil) else self:goOn() end
+    if self.forecast then self.forecast = nil; UIManager:setDirty(self, "ui")
+    elseif self.opened then self:open(nil) else self:goOn() end
     return true
 end
 
@@ -564,6 +588,55 @@ function Dashboard.onWake(ui)
     Brief.refresh(function()
         if Dashboard.instance then UIManager:setDirty(Dashboard.instance, "ui") end
     end)
+end
+
+--- Type the code the phone app shows; the phone hands over the feed's address
+-- on the same Wi-Fi. Nobody has to type a long link on an e-ink keyboard.
+function Dashboard.connectPhone(done)
+    local InfoMessage = require("ui/widget/infomessage")
+    local InputDialog = require("ui/widget/inputdialog")
+    local NetworkMgr = require("ui/network/manager")
+    local _ = require("gettext")
+    local dialog
+    local function finish(ok, text)
+        if ok then
+            Brief.refresh(function()
+                if Dashboard.instance then UIManager:setDirty(Dashboard.instance, "ui") end
+            end)
+            if done then done() end
+        end
+        UIManager:show(InfoMessage:new{ text = text })
+    end
+    dialog = InputDialog:new{
+        title = _("Code from your phone"),
+        description = _("On your phone, open Quiet and tap Connect Kindle. Both must be on the same Wi-Fi."),
+        input = "", input_type = "string", input_hint = "ABCD 1234 EFGH 5678",
+        buttons = {{
+            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+            { text = _("Connect"), is_enter_default = true, callback = function()
+                local code = dialog:getInputText() or ""
+                UIManager:close(dialog)
+                NetworkMgr:runWhenOnline(function()
+                    local url, secret = Brief.pairUrl(code)
+                    if not url then return finish(false, _("That code doesn't look right. It has 16 letters and numbers.")) end
+                    local wait = InfoMessage:new{ text = _("Looking for your phone…") }
+                    UIManager:show(wait)
+                    Brief.background({ pair = url }, function(res)
+                        UIManager:close(wait)
+                        if Brief.acceptPair(res.pair, secret) then
+                            finish(true, _("Connected. Your messages arrive in a moment."))
+                        elseif res.pair then
+                            finish(false, _("That code doesn't match the one on your phone. Check it and try again."))
+                        else
+                            finish(false, _("Couldn't reach your phone. Keep the code on its screen, and check that both are on the same Wi-Fi."))
+                        end
+                    end)
+                end)
+            end },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
 end
 
 --- Ask for a town and look it up.

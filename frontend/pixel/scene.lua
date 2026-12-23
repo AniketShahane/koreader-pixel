@@ -282,9 +282,10 @@ local function drawDots(bb, D, cols, rows, cell)
     end
 end
 
-local cached, cached_key
+local cached, cached_key, cached_shore
 
---- The picture at width w, as an 8-bit blitbuffer. The scene keeps it: don't free it.
+--- The picture at width w, as an 8-bit blitbuffer, and the y of the shore in it.
+-- The scene keeps the picture: don't free it.
 function Scene.render(w, sky)
     -- Steps small enough to look right, big enough that most wakes reuse the picture
     local day = floor(clamp(sky.day or 0.5) * 24 + 0.5) / 24
@@ -292,7 +293,7 @@ function Scene.render(w, sky)
     local open_sky = sky.kind == "clear" or sky.kind == "partly"
     local key = table.concat({ w, sky.kind, tostring(sky.night and true or false),
         (open_sky and not sky.night) and day or "", (open_sky and sky.night) and moon or "" }, "|")
-    if cached and cached_key == key then return cached end
+    if cached and cached_key == key then return cached, cached_shore end
     local cell = max(4, floor(9 * w / 1236 + 0.5))
     local h = floor(w * Scene.RATIO + 0.5)
     local cols, rows = math.ceil(w / cell), floor(h / cell)
@@ -301,8 +302,8 @@ function Scene.render(w, sky)
     bb:fill(Blitbuffer.COLOR_WHITE)
     drawDots(bb, D, cols, rows, cell)
     if cached then cached:free() end
-    cached, cached_key = bb, key
-    return bb
+    cached, cached_key, cached_shore = bb, key, floor(rows * 0.66) * cell
+    return bb, cached_shore
 end
 
 return Scene

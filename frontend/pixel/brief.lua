@@ -10,25 +10,31 @@ Battery rules:
 
 Weather comes from Open-Meteo (free, no key; it gets the town's coordinates).
 
-The feed is optional: a private web address that returns this JSON
+The feed is optional: a private script in your own Google account (pixel/relay/)
+that returns this JSON
     { "at": 1700000000, "phone_at": 1700000000, "waiting": 14,
-      "needs":  [ { "id": "x", "who": "Maya", "app": "Messages", "text": "...", "at": 1700000000 } ],
+      "needs":  [ { "id": "x", "at": 1700000000, "box": "..." } ],
       "events": [ { "title": "Dentist", "start": 1700000000, "end": 1700003600, "all_day": false } ],
       "read":   { "title": "...", "url": "https://...", "source": "Aeon" } }
-Its address goes in koreader/dashboard_feed.txt. pixel/relay/ has a script for
-your own Google account that serves it. Messages marked done here are sent back
-with the next request, as &done=id,id.
+A box holds { "who", "app", "text" }, sealed on the phone; only this Kindle can
+open it (see pixel/secure.lua). Messages marked done here are sent back with the
+next request, as &done=id,id.
+
+koreader/dashboard_feed.txt has the script's address on the first line and the
+key to the boxes on the second. Pairing with the phone app writes it.
 ]]
 
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 local logger = require("logger")
+local Secure = require("pixel/secure")
 local util = require("util")
 
 local Brief = {
     WEATHER_GAP = 60 * 60,  -- seconds between forecasts
     FEED_GAP = 30,          -- presses closer together than this reuse the feed
     MAX_NEEDS = 5,          -- a short list, on purpose
+    KEEP = 24 * 3600,       -- a message is forgotten after a day, here too
     PHONE_QUIET = 26 * 3600, -- the phone reports at least once a day; longer means it stopped
     ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
 }
@@ -68,6 +74,67 @@ function Brief.fahrenheit()
 end
 
 function Brief.feedFile() return DataStorage:getDataDir() .. "/dashboard_feed.txt" end
+
+--- Where to ask the phone for the feed, for the code on its screen: the code has
+-- the end of the phone's address, and the start is the same as ours. nil if it's no code.
+function Brief.pairUrl(code, own_ip)
+    local c = Secure.readCode(code)
+    local net = (own_ip or Brief.ownIp() or ""):match("^(%d+%.%d+)%.%d+%.%d+$")
+    if not c or not net then return nil end
+    return string.format("http://%s.%s:%d/pair", net, c.host, Secure.PORT), c.secret
+end
+
+--- Our address on the Wi-Fi. (Choosing a UDP peer sends nothing.)
+function Brief.ownIp()
+    local udp = require("socket").udp()
+    if not udp then return nil end
+    udp:setpeername("8.8.8.8", 53)
+    local ip = udp:getsockname()
+    udp:close()
+    return ip
+end
+
+--- The phone's answer, "salt.box" -> saves the feed. Returns true if the code opened it.
+function Brief.acceptPair(answer, secret)
+    local salt, box = (type(answer) == "string" and answer or ""):match("^(%x+)%.([%w%+/=]+)%s*$")
+    if not salt or #salt < 32 or #box > 4096 then return false end
+    local key = Secure.stretch(secret, salt)
+    local text = key and Secure.open(key, box, "quiet-pair-1|" .. salt)
+    local ok, d = pcall(require("rapidjson").decode, text or "")
+    return ok and type(d) == "table" and Brief.setFeed(d.url, d.key)
+end
+
+--- Save the feed. Only a web app of Google Apps Script is accepted.
+function Brief.setFeed(url, key)
+    if not (str(url):match("^https://script%.google%.com/macros/s/[%w%-_]+/exec%?key=%w+$")
+        and str(key):match("^%x+$") and #key == 64) then return false end
+    local f = io.open(Brief.feedFile(), "w")
+    if not f then return false end
+    f:write(url, "\n", key, "\n")
+    f:close()
+    Brief.feed_got = nil
+    for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
+    cache():flush()
+    return true
+end
+
+--- Forget the phone: the address, the key, and everything it sent.
+function Brief.forgetFeed()
+    os.remove(Brief.feedFile())
+    for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
+    cache():flush()
+end
+
+--- The key to the boxes, 32 bytes, or nil.
+function Brief.feedKey()
+    local f = io.open(Brief.feedFile(), "r")
+    if not f then return nil end
+    f:read("*l")
+    local hex = util.trim(f:read("*l") or "")
+    f:close()
+    if #hex ~= 64 or not hex:match("^%x+$") then return nil end
+    return (hex:gsub("%x%x", function(b) return string.char(tonumber(b, 16)) end))
+end
 
 function Brief.feedUrl()
     local f = io.open(Brief.feedFile(), "r")
@@ -221,10 +288,18 @@ end
 function Brief.parseFeed(json, now)
     local ok, d = pcall(require("rapidjson").decode, json)
     if not ok or type(d) ~= "table" or type(d.needs) ~= "table" then return nil end
-    local feed = { at = num(d.at) or now, phone_at = num(d.phone_at), waiting = math.max(0, num(d.waiting) or 0), needs = {}, events = {} }
+    local feed = { at = num(d.at) or now, phone_at = num(d.phone_at), waiting = math.max(0, num(d.waiting) or 0),
+        needs = {}, events = {}, locked = 0 }
+    local key = Brief.feedKey()
     for _, m in ipairs(d.needs) do
-        if type(m) == "table" and str(m.id) ~= "" and str(m.who) ~= "" then
-            table.insert(feed.needs, { id = m.id, who = m.who, app = str(m.app), text = str(m.text), at = num(m.at) or feed.at })
+        if type(m) == "table" and str(m.id):match("^[%w_%-]+$") and num(m.at) then
+            local text = Secure.open(key, m.box, string.format("quiet-1|%s|%d", m.id, m.at))
+            local ok2, t = pcall(require("rapidjson").decode, text or "")
+            if ok2 and type(t) == "table" and str(t.who) ~= "" then
+                table.insert(feed.needs, { id = m.id, who = t.who, app = str(t.app), text = str(t.text), at = m.at })
+            else
+                feed.locked = feed.locked + 1
+            end
         end
     end
     for _, e in ipairs(list(d.events)) do
@@ -249,12 +324,13 @@ function Brief.needs(now)
     local out = {}
     for _, m in ipairs(feed and feed.needs or {}) do
         local until_t = hidden[m.id]
-        if not until_t or until_t <= now then table.insert(out, m) end
+        if now - m.at < Brief.KEEP and (not until_t or until_t <= now) then table.insert(out, m) end
     end
     local total = #out
     while #out > Brief.MAX_NEEDS do table.remove(out) end
     return { list = out, total = total, waiting = feed and feed.waiting or 0,
-        at = feed and feed.at or 0, phone_at = feed and feed.phone_at }
+        at = feed and feed.at or 0, phone_at = feed and feed.phone_at,
+        locked = feed and feed.locked or 0 }
 end
 
 --- Today's article: { title =, url =, source =, path = where it's saved, saved = bool } or nil
@@ -362,7 +438,7 @@ function Brief.background(urls, done)
         local Drive = require("pixel/drive")
         local out = {}
         for name, url in pairs(urls) do
-            local ok, code, body = pcall(Drive.fetch, url)
+            local ok, code, body = pcall(name == "feed" and Secure.get or Drive.fetch, url)
             if ok and code == 200 then out[name] = body else out[name .. "_error"] = tostring(code) end
         end
         return out
@@ -435,6 +511,18 @@ end
 --- Going to sleep: nothing may be left running.
 function Brief.stop()
     require("ui/uimanager"):unschedule(attempt)
+    -- Messages older than a day don't stay on disk either
+    local feed, now = cache():readSetting("feed"), os.time()
+    if not feed then return end
+    local left = {}
+    for _, m in ipairs(feed.needs) do
+        if now - m.at < Brief.KEEP then table.insert(left, m) end
+    end
+    if #left < #feed.needs then
+        feed.needs = left
+        cache():saveSetting("feed", feed)
+        cache():flush()
+    end
 end
 
 return Brief

@@ -672,6 +672,27 @@ function Pixel:addToMainMenu(menu_items)
                         end,
                     },
                     {
+                        text_func = function()
+                            return require("pixel/brief").feedUrl() and _("Phone: connected") or _("Connect your phone")
+                        end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            local Brief = require("pixel/brief")
+                            local function done()
+                                if touchmenu_instance then touchmenu_instance:updateItems() end
+                            end
+                            if not Brief.feedUrl() then return require("pixel/dashboard").connectPhone(done) end
+                            UIManager:show(require("ui/widget/confirmbox"):new{
+                                text = _("Disconnect your phone? Its messages and your calendar are removed from this Kindle."),
+                                ok_text = _("Disconnect"),
+                                ok_callback = function()
+                                    Brief.forgetFeed()
+                                    done()
+                                end,
+                            })
+                        end,
+                    },
+                    {
                         text = _("Hide message text until tapped"),
                         help_text = _("The Kindle has no lock, so anyone who presses power sees the dashboard. With this on, it shows who wrote, but not what."),
                         checked_func = function() return G_reader_settings:isTrue("pixel_dash_hide_text") end,
