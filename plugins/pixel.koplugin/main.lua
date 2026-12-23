@@ -499,6 +499,13 @@ function Pixel:addToMainMenu(menu_items)
             callback = function() G_reader_settings:saveSetting("pixel_flash_style", st.id) end,
         })
     end
+    flash_items[#flash_items].separator = true
+    table.insert(flash_items, {
+        text = _("One flash when waking up"),
+        help_text = _("On (default): one full flash right after you wake the Kindle, to wipe the sleep screen. The sleep cover sits still for hours, and only a real flash clears the faint outline it leaves. Page turns and menus never flash."),
+        checked_func = function() return G_reader_settings:nilOrTrue("pixel_wake_flash") end,
+        callback = function() G_reader_settings:flipNilOrTrue("pixel_wake_flash") end,
+    })
 
     menu_items.pixel_theme = {
         text = _("Pixel theme"),
