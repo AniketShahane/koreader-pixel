@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives the real, shrunk release build on an emulator:
 tools/emulator-test.py this.apk next.apk next-signed-by-a-stranger.apk next-version"""
-import re, subprocess, sys, time
+import base64, re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
 
@@ -101,9 +101,9 @@ expect("Parcel")
 if "482913" in words() or "Login" in words():
     raise SystemExit("the login code is in the log: " + words())
 adb("shell", "locksettings", "clear", "--old", "2580")
-disk = adb("shell", "su 0 sh -c 'cat /data/data/app.quiet/no_backup/log/* | tr -cd \"[:print:]\"'")
-if len(disk) < 100 or any(w in disk for w in ("Parcel", "package", "482913", "Shop")):
-    raise SystemExit("the log isn't locked on disk: " + disk[:300])
+disk = base64.b64decode(adb("shell", "su 0 sh -c 'cat /data/data/app.quiet/no_backup/log/* | base64'"))
+if len(disk) < 100 or any(w in disk for w in (b"Parcel", b"package", b"482913", b"Shop")):
+    raise SystemExit(f"the log isn't locked on disk: {disk[:300]}")
 print("ok: the log is there, and unreadable on disk")
 tap("Close")
 tap("Setup", scroll=False)
