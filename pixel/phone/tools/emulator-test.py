@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Drives the real, shrunk release build on an emulator: tools/emulator-test.py signed.apk"""
+"""Drives the real, shrunk release build on an emulator:
+tools/emulator-test.py this.apk next.apk next-signed-by-a-stranger.apk next-version"""
 import re, subprocess, sys, time
 import xml.etree.ElementTree as ET
 
@@ -108,3 +109,52 @@ for secret in ("482913", "sk-ant-not", "out for delivery"):
 print("ok: nothing in the log")
 if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
     raise SystemExit("it crashed")
+
+# Updating itself, from a file that's already downloaded (GitHub only ever has the real key's versions)
+this, following, stranger, number = sys.argv[1:5]
+HOME = "/data/data/app.quiet"
+
+
+def downloaded(apk, name):
+    adb("shell", "am", "force-stop", "app.quiet")
+    adb("push", apk, "/data/local/tmp/u.apk")
+    adb("shell", f"su 0 sh -c 'mkdir -p {HOME}/cache/update && cp /data/local/tmp/u.apk {HOME}/cache/update/{name}.apk && "
+                 f"chown -R $(stat -c %u:%g {HOME}) {HOME}/cache/update && restorecon -R {HOME}/cache'")
+    adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
+    time.sleep(12)
+
+
+def version():
+    return re.search(r"versionCode=(\d+)", adb("shell", "dumpsys", "package", "app.quiet"))[1]
+
+
+before = version()
+if "Success" in adb("install", "-r", stranger, check=False):
+    raise SystemExit("Android took an app signed by someone else")
+for apk, name, what in ((stranger, number, "signed by someone else"), (this, number, "an old version under a new number")):
+    downloaded(apk, name)
+    if "is here" in words() or version() != before:
+        raise SystemExit(f"offers an update that's {what}: {words()}")
+    print("ok: refuses an update that's", what)
+downloaded(following, number)
+expect(f"Quiet 1.{number} is here")
+tap("Update now")
+for _ in range(20):
+    time.sleep(3)
+    if version() == number:
+        break
+else:
+    raise SystemExit(f"it didn't update: {words()}\n{adb('logcat', '-d', '-t', '300', 'PackageInstallerSession:*', 'PackageManager:*', 'AndroidRuntime:E', '*:S')}")
+print("ok: updated itself with one tap, to", version())
+time.sleep(10)
+live = adb("shell", "dumpsys", "notification").split("Live notification listeners")[-1][:600]
+if "app.quiet" not in live:
+    raise SystemExit("it doesn't get notifications any more: " + live)
+print("ok: still gets notifications after the update")
+adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
+time.sleep(8)
+if "is here" in words():
+    raise SystemExit("still offers the version it has")
+if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
+    raise SystemExit("it crashed")
+print("ok: the new version runs")

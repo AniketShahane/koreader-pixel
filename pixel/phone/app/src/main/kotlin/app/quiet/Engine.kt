@@ -60,6 +60,11 @@ data class State(
     val problem: String? = null,
     val busy: Boolean = false,
     val pairing: Pairing? = null,
+    val version: String = "",
+    val update: Int? = null,       // a newer version
+    val looking: Boolean = false,  // for one
+    val updating: Boolean = false,
+    val byHand: Boolean = false,   // Android wouldn't let the app update itself
 )
 
 /** Decides what goes to the Kindle, and sends it. */
@@ -69,7 +74,8 @@ class Engine(private val app: Context) {
     private val power = app.getSystemService(PowerManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val one = Mutex()
-    val state = MutableStateFlow(State())
+    val state = MutableStateFlow(State(version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()))
+    val updater by lazy { Updater(app, scope, state) }
 
     @Volatile var keys: Keys = secrets.load()
         private set

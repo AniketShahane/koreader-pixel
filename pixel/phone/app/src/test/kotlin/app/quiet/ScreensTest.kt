@@ -62,6 +62,15 @@ class ScreensTest {
     @Test fun claude() = show("8-claude", ready.copy(claudeKey = true, claudeOn = true, problem = "Couldn't reach Google. Trying again when there's network."), 2) { see("Disconnect everything") }
     @Test @Config(qualifiers = "w360dp-h700dp") fun small() = show("9-small", ready, 0)
 
+    @Test fun update() {
+        var tapped = false
+        show("10-update", ready.copy(version = "1.19", update = 20), 0, object : Actions { override fun update() { tapped = true } })
+        rule.onNode(hasText("UPDATE NOW")).performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(true, tapped)
+    }
+    @Test fun version() = show("11-version", ready.copy(version = "1.19"), 2) { see("Disconnect everything") }
+
     @Test fun google() {
         var got = ""
         show("6-google", State(listening = true), 2, object : Actions {

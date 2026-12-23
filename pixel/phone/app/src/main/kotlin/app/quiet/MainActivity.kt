@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.quiet.data.Updates
 import app.quiet.notify.Listener
 import app.quiet.ui.Actions
 import app.quiet.ui.QuietScreens
@@ -43,6 +44,9 @@ class MainActivity : ComponentActivity() {
             override fun choose(c: app.quiet.domain.Choices) = engine.choose(c)
             override fun sendNow() = engine.sendNow()
             override fun forget() = engine.forget()
+            override fun lookForUpdate() = engine.updater.look(asked = true)
+            override fun update() = engine.updater.install()
+            override fun updateByHand(version: Int) = open(Intent(Intent.ACTION_VIEW, Updates.app(version).toUri()))
         }
         setContent {
             val state by engine.state.collectAsStateWithLifecycle()
@@ -56,6 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (Listener.instance == null) Listener.wakeUp(this)
         engine.publish()
+        engine.updater.look(asked = false)
     }
 
     override fun onStop() {

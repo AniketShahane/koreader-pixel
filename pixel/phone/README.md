@@ -29,7 +29,8 @@ on the phone and is only counted.
 - **Sealed** means AES-256-GCM with a random key made on the phone. Only the Kindle gets a copy,
   over your own Wi-Fi, locked with a 16-character code that lives as long as the screen it's on.
 - Keys are stored encrypted by a key that can't leave the phone's secure hardware, and left out of backups.
-- Only encrypted connections, only to Google's script address (and Anthropic, if you turn Claude on).
+- Only encrypted connections, only to Google's script address, this project's GitHub releases for updates
+  (and Anthropic, if you turn Claude on).
 - Messages with words about money, codes or health are kept from Claude. A list of words can't catch
   everything, so leave Claude off if that matters. It can answer only yes or no, so a message can't
   trick it into anything else. At most 60 questions a day.
@@ -46,6 +47,18 @@ English, apart from login codes. Work profile messages are left alone.
 
 It never polls. Android wakes it when a notification arrives, most are dealt with in
 memory, and only an important change uses the network. Twice a day it says "still here".
+
+## Updates
+
+When you open the app, at most every 6 hours, it reads the newest version number from the `quiet-app`
+release here. There's no check in the background. One tap downloads and installs the new version.
+
+- The app and then Android itself check that the update is signed with the same key, and is newer.
+  Someone who gets into this GitHub repository still can't put anything on your phone without that key.
+- The app has permission to update itself, but not to install other apps.
+- GitHub sees your network address and that something asked for the file. Nothing else is sent.
+
+To publish: sign the tested build, then upload `Quiet-1.N.apk` and after it `version.txt` with `N`.
 
 ## Build
 

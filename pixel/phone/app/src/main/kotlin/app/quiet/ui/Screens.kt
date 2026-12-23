@@ -63,6 +63,9 @@ interface Actions {
     fun choose(c: Choices) {}
     fun sendNow() {}
     fun forget() {}
+    fun lookForUpdate() {}
+    fun update() {}
+    fun updateByHand(version: Int) {}
 }
 
 private val State.ready get() = listening && google && kindle
@@ -79,6 +82,7 @@ fun QuietScreens(state: State, actions: Actions, first: Int? = null, clock: () -
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 state.problem?.let { Problem(it) }
+                state.update?.let { Update(it, state, actions) }
                 when (tab) {
                     0 -> Now(state, actions, clock()) { tab = 2 }
                     1 -> Sorting(state, actions)
@@ -122,6 +126,17 @@ private fun ago(s: Long) = when {
 
 @Composable
 private fun Problem(text: String) = Box(Modifier.fillMaxWidth().clip(Notched()).background(c.ink).padding(16.dp)) { Body(text, color = c.paper) }
+
+@Composable
+private fun Update(version: Int, state: State, actions: Actions) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+    Title("Quiet 1.$version is here")
+    if (state.byHand) Button("Download in browser") { actions.updateByHand(version) }
+    else {
+        Body("Quiet closes when it's done. Open it again after that.", color = c.grey, size = 13.sp)
+        Button(if (state.updating) "Updating…" else "Update now", enabled = !state.updating, onClick = actions::update)
+    }
+    Dashes()
+}
 
 @Composable
 private fun Title(text: String) = Big(text, 34.sp, Modifier.semantics { heading() })
@@ -274,6 +289,10 @@ private fun Setup(state: State, actions: Actions, clock: () -> Long) {
     }
     Step(4, "Connect Kindle", state.kindle) { Kindle(state, actions, clock) }
     Step(5, "Ask Claude (optional)", state.claudeOn) { AskClaude(state, actions) }
+    Big("Quiet ${state.version}", 30.sp, Modifier.semantics { heading() })
+    Body("It looks for a new version when you open it, never in the background. Only updates signed with the same key as this app are installed.", color = c.grey, size = 13.sp)
+    Button(if (state.looking) "Looking…" else "Check for updates", solid = false, enabled = !state.looking && !state.updating, onClick = actions::lookForUpdate)
+    Dashes()
     var sure by rememberSaveable { mutableStateOf(false) }
     Body("Selling this phone, or starting over? This clears your Kindle's list and forgets every key. If a device is lost, run disconnectAll in the Google script too.", color = c.grey, size = 13.sp)
     Button(if (sure) "Tap again to disconnect" else "Disconnect everything", solid = false) {

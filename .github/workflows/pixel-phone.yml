@@ -42,6 +42,11 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           ./gradlew --no-daemon --continue -PversionCode="$GITHUB_RUN_NUMBER" \
             :app:testDebugUnitTest -Proborazzi.test.record=true :app:lintRelease :app:assembleRelease
+          # The same app, one version later, to try an update with
+          cp -r app/build/outputs/apk/release this
+          ./gradlew --no-daemon -PversionCode="$((GITHUB_RUN_NUMBER + 1))" :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk next-unsigned.apk
+          cp this/app-release-unsigned.apk app/build/outputs/apk/release/
 
       - name: Try the release build on an emulator
         timeout-minutes: 15
@@ -55,12 +60,18 @@ jobs:
           echo no | avdmanager create avd -n quiet -k "$image" -d pixel_7 > /dev/null
           emulator -avd quiet -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           # A throwaway key, only for this machine
-          keytool -genkeypair -keystore test.jks -storepass throwaway -alias t -keyalg RSA -dname CN=test 2> /dev/null
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:throwaway \
-            --out test.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          sign() { # key, from, to
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --ks "$1.jks" --ks-pass pass:throwaway --out "$3" "$2"
+          }
+          for key in test stranger; do
+            keytool -genkeypair -keystore $key.jks -storepass throwaway -alias t -keyalg RSA -dname CN=$key 2> /dev/null
+          done
+          sign test app/build/outputs/apk/release/app-release-unsigned.apk test.apk
+          sign test next-unsigned.apk next.apk
+          sign stranger next-unsigned.apk stranger.apk
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { tail -40 emulator.log; exit 1; }
           sleep 10
-          python3 -u tools/emulator-test.py test.apk
+          python3 -u tools/emulator-test.py test.apk next.apk stranger.apk "$((GITHUB_RUN_NUMBER + 1))"
 
       - name: Keep the app, if all of that worked
         run: |
