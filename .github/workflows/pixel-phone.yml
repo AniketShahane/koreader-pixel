@@ -60,7 +60,7 @@ jobs:
             --out test.apk app/build/outputs/apk/release/app-release-unsigned.apk
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { tail -40 emulator.log; exit 1; }
           sleep 10
-          python3 tools/emulator-test.py test.apk
+          python3 -u tools/emulator-test.py test.apk
 
       - name: Keep the app, if all of that worked
         run: |
