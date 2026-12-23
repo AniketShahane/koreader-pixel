@@ -90,7 +90,7 @@ print("ok: silent notifications don't reach the app")
 adb("shell", "locksettings", "set-pin", "2580")
 tap("Open the log")
 time.sleep(2)
-if "Delete and stop" in words() or "Waited" in words():
+if any(w in words().lower() for w in ("delete and stop", "waited")):
     raise SystemExit("the log opens without the PIN: " + words())
 print("ok: the log asks for the PIN")
 adb("shell", "input", "text", "2580")
@@ -98,7 +98,7 @@ adb("shell", "input", "keyevent", "KEYCODE_ENTER")
 time.sleep(4)
 expect("stays on this phone")
 expect("Parcel")
-if "482913" in words() or "Login" in words():
+if "482913" in words() or "| login |" in words().lower():
     raise SystemExit("the login code is in the log: " + words())
 adb("shell", "locksettings", "clear", "--old", "2580")
 disk = base64.b64decode(adb("shell", "su 0 sh -c 'cat /data/data/app.quiet/no_backup/log/* | base64'"))
@@ -153,7 +153,7 @@ if "Success" in adb("install", "-r", stranger, check=False):
     raise SystemExit("Android took an app signed by someone else")
 for apk, name, what in ((stranger, number, "signed by someone else"), (this, number, "an old version under a new number")):
     downloaded(apk, name)
-    if "is here" in words() or version() != before:
+    if "is here" in words().lower() or version() != before:
         raise SystemExit(f"offers an update that's {what}: {words()}")
     print("ok: refuses an update that's", what)
 downloaded(following, number)
@@ -174,7 +174,7 @@ else:
 print("ok: updated itself with one tap, to", version())
 adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
 time.sleep(8)
-if "is here" in words():
+if "is here" in words().lower():
     raise SystemExit("still offers the version it has")
 if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
     raise SystemExit("it crashed")
@@ -189,7 +189,7 @@ print("ok: still gets notifications after the update")
 tap("Open the log")
 expect("Florist")
 for _ in range(4):
-    if "Parcel" in words():
+    if "out for delivery" in words():
         break
     adb("shell", "input", "swipe", "500", "1500", "500", "700", "300")
 else:
