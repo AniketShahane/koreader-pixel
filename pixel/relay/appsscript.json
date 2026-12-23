@@ -10,7 +10,8 @@
   ],
   "urlFetchWhitelist": [
     "https://www.quantamagazine.org/",
-    "https://aeon.co/"
+    "https://aeon.co/",
+    "https://docs.google.com/document/"
   ],
   "webapp": {
     "access": "ANYONE_ANONYMOUS",

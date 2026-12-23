@@ -80,6 +80,15 @@ function DefaultCover.knownLink(path)
     return linkRecord(path) ~= nil
 end
 
+--- { url = path } for every saved link.
+function DefaultCover.savedLinks()
+    local out = {}
+    for path, r in pairs(links().data) do
+        if type(r) == "table" and r.url then out[r.url] = path end
+    end
+    return out
+end
+
 -- EPUBs built by KOReader's News downloader (which Drive sync also uses)
 -- say <dc:publisher>KOReader ...</dc:publisher>. Looked up once per file.
 local made_by_koreader = {}

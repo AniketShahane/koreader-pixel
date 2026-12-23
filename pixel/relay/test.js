@@ -154,6 +154,24 @@ g.now += 86400;
 ctx.hourly();
 assert(get().read.url);
 
+// Your own reading list: links only, whatever the export escapes, and sent once per version
+assert.strictEqual(get().list, undefined);
+const DOC = 'https://docs.google.com/document/d/1_abcdefghijklmnopqrstuvwxyz/export?format=md';
+g.props.READING_LIST = 'https://docs.google.com/document/d/1_abcdefghijklmnopqrstuvwxyz/edit?usp=sharing';
+assert.strictEqual(get().list, undefined); // the doc isn't shared
+g.feeds[DOC] = '| 6 Dec | • \\["Was \\*He\\* Right"\\](https://a.com/p/right) — Ann, \\*Being\\*• \\["Blurry"\\]([https://b.com/x_y](https://b.com/x_y)) — Kevin Blake• "No link" — X |\n'
+  + '[Plain](http://c.com/a_(b)) - *Mag*\n[Again](https://a.com/p/right)\n[Front page](https://d.com/)\n[Bad](javascript:alert(1))\n';
+let l = get().list;
+same(l.items, [['Was *He* Right', 'https://a.com/p/right', 'Being'], ['Blurry', 'https://b.com/x_y', 'Kevin Blake'], ['Plain', 'https://c.com/a_(b)', 'Mag']]);
+assert(/^\w{12}$/.test(l.v));
+assert.strictEqual(get({ list: l.v }).list, undefined);
+g.feeds[DOC] += '[New](https://e.com/new)\n';
+ctx.hourly();
+same(get({ list: l.v }).list.items[3], ['New', 'https://e.com/new', '']);
+delete g.feeds[DOC];
+ctx.hourly();
+assert.strictEqual(get().list.items.length, 4); // unreachable: the last one stays
+
 // Connecting again locks the old keys out and drops the old messages
 post({ needs: [msg('left')] });
 const lost = g.props.KINDLE_KEY;
@@ -163,7 +181,7 @@ assert.strictEqual(ctx.doGet({ parameter: { key: lost } }).error, 'key');
 same(get().needs, []);
 ctx.disconnectAll();
 assert.strictEqual(ctx.doGet({ parameter: { key: undefined } }).error, 'key');
-assert.deepStrictEqual(Object.keys(g.props).sort(), ['read', 'seen']);
+assert.deepStrictEqual(Object.keys(g.props).sort(), ['READING_LIST', 'read', 'seen']);
 ctx.pair();
 redeem(code());
 

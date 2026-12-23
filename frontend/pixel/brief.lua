@@ -15,7 +15,8 @@ that returns this JSON
     { "at": 1700000000, "phone_at": 1700000000, "waiting": 14,
       "needs":  [ { "id": "x", "at": 1700000000, "box": "..." } ],
       "events": [ { "title": "Dentist", "start": 1700000000, "end": 1700003600, "all_day": false } ],
-      "read":   { "title": "...", "url": "https://...", "source": "Aeon" } }
+      "read":   { "title": "...", "url": "https://...", "source": "Aeon" },
+      "list":   { "v": "version", "items": [["title", "https://...", "source"], ...] } }
 A box holds { "who", "app", "text" }, sealed on the phone; only this Kindle can
 open it (see pixel/secure.lua). Messages marked done here are sent back with the
 next request, as &done=id,id.
@@ -27,6 +28,7 @@ key to the boxes on the second. Pairing with the phone app writes it.
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 local logger = require("logger")
+local Reads = require("pixel/reads")
 local Secure = require("pixel/secure")
 local util = require("util")
 
@@ -35,7 +37,6 @@ local Brief = {
     FEED_GAP = 30,          -- presses closer together than this reuse the feed
     MAX_NEEDS = 5,          -- a short list, on purpose
     KEEP = 24 * 3600,       -- a message is forgotten after a day, here too
-    READ_HOSTS = { ["www.quantamagazine.org"] = true, ["aeon.co"] = true }, -- see READS in pixel/relay/Code.gs
     PHONE_QUIET = 26 * 3600, -- the phone reports at least once a day; longer means it stopped
     ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
 }
@@ -315,12 +316,11 @@ function Brief.parseFeed(json, now)
         end
     end
     table.sort(feed.events, function(a, b) return a.start < b.start end)
-    -- Only from sites on our own list: this gets downloaded and opened
     local a = d.read
-    if type(a) == "table" and str(a.title) ~= "" and Brief.READ_HOSTS[str(a.url):match("^https://([%w%.%-]+)/%S*$") or ""] then
+    if type(a) == "table" and str(a.title) ~= "" and Reads.goodUrl(a.url) then
         feed.read = { title = a.title, url = a.url, source = str(a.source) }
     end
-    return feed
+    return feed, d.list
 end
 
 function Brief.hasFeed() return Brief.feedUrl() ~= nil and cache():readSetting("feed") ~= nil end
@@ -341,14 +341,17 @@ function Brief.needs(now)
         locked = feed and feed.locked or 0 }
 end
 
---- Today's article: { title =, url =, source =, path = where it's saved, saved = bool } or nil
-function Brief.read()
+--- Today's article: from your reading list (then it has a count and a total), else the
+-- relay's. { title =, url =, source =, path = its book, if there is one } or nil
+function Brief.read(now)
     local feed = cache():readSetting("feed")
-    local a = feed and feed.read
-    if not a then return nil end
-    local path = require("pixel/drive").linkPath(a.title)
-    return { title = a.title, url = a.url, source = a.source, path = path,
-        saved = require("libs/libkoreader-lfs").attributes(path, "mode") == "file" }
+    if not feed then return nil end
+    local a = Reads.today(now) or feed.read
+    if a and not a.state then
+        local _, path = Reads.look(a)
+        a = { title = a.title, url = a.url, source = a.source, path = path }
+    end
+    return a
 end
 
 --- Events that haven't finished, soonest first.
@@ -381,8 +384,11 @@ end
 local function feedRequest(url)
     local done = cache():readSetting("done") or {}
     Brief.done_sent = { unpack(done) }
-    if #done == 0 then return url end
-    return url .. (url:find("?", 1, true) and "&" or "?") .. "done=" .. table.concat(done, ",")
+    local more = {}
+    if #done > 0 then table.insert(more, "done=" .. table.concat(done, ",")) end
+    if Reads.version() then table.insert(more, "list=" .. Reads.version()) end
+    if #more == 0 then return url end
+    return url .. (url:find("?", 1, true) and "&" or "?") .. table.concat(more, "&")
 end
 
 local function forgetDone()
@@ -455,13 +461,18 @@ function Brief.background(urls, done)
     end, 90, done)
 end
 
---- Save an article (from Brief.read) as a book in the library. done(true or false).
+--- Save an article as a book in the library. done(true or false).
 function Brief.saveRead(article, done)
+    local path = require("pixel/drive").linkPath(article.title)
     Brief.run(function()
-        local ok, err = require("pixel/drive").saveArticle(article.url, article.path)
-        return { ok = ok == true, error = err and tostring(err) }
+        local ok, more = require("pixel/drive").saveArticle(article.url, path)
+        -- (a link to a PDF gets another name)
+        return { ok = ok == true, path = ok and more or path, error = not ok and tostring(more) or nil }
     end, 180, function(res)
-        if not res.ok then logger.warn("Pixel/Brief: article not saved:", res.error) end
+        if res.ok then
+            Reads.saved(article.url, res.path)
+            require("pixel/defaultcover").rememberLink(res.path, article.url) -- its own process did, but not this one
+        else logger.warn("Pixel/Brief: article not saved:", res.error) end
         done(res.ok == true)
     end)
 end
@@ -484,8 +495,10 @@ function Brief.accept(res, now)
     local changed = false
     local w = res.weather and Brief.parseWeather(res.weather, now)
     if w then cache():saveSetting("weather", w); changed = true end
-    local f = res.feed and Brief.parseFeed(res.feed, now)
+    local f, reading_list
+    if res.feed then f, reading_list = Brief.parseFeed(res.feed, now) end
     if f then
+        Reads.accept(reading_list)
         cache():saveSetting("feed", f)
         forgetDone()
         Brief.feed_got = now

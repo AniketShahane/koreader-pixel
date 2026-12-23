@@ -16,7 +16,12 @@
  *   notification shade, or after 24 hours.
  */
 
-/** Where the daily article comes from. `only` keeps links that contain it. */
+/**
+ * Your own reading list: a Google Doc with links, shared as "Anyone with the link: Viewer".
+ * Put its address in Project Settings > Script properties, as READING_LIST. Without one, or
+ * when everything on it is read, the daily article comes from these sites.
+ * `only` keeps links that contain it.
+ */
 const READS = [
   { name: 'Quanta', url: 'https://www.quantamagazine.org/feed/' },
   { name: 'Aeon', url: 'https://aeon.co/feed.rss', only: '/essays/' },
@@ -33,6 +38,7 @@ const PAIR_TRIES = 5;
 const MAX_EVENTS = 6;
 const DAYS_AHEAD = 7;
 const CALENDAR_CACHE = 300; // seconds
+const MAX_LIST = 400;       // articles on the reading list
 
 /** Run this once by hand. It ends with a code for the phone app. */
 function setup() {
@@ -61,19 +67,20 @@ function pair() {
 function disconnectAll() {
   const props = PropertiesService.getScriptProperties();
   withLock_(() => Object.keys(readAll_())
-    .filter((k) => k !== 'read' && k !== 'seen')
+    .filter((k) => k !== 'read' && k !== 'seen' && k !== 'READING_LIST')
     .forEach((k) => props.deleteProperty(k)));
 }
 
-/** Runs every hour: forget old messages, and find today's article. */
+/** Runs every hour: forget old messages, find today's article, look for new ones on your list. */
 function hourly() {
   withLock_(() => forgetOld_(now_()));
   pickRead_(now_());
+  readingList_(true);
 }
 
 // ---------------------------------------------------------------- the Kindle
 
-/** GET ?key=...&done=id,id  ->  the dashboard's data */
+/** GET ?key=...&done=id,id&list=version  ->  the dashboard's data */
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (!allowed_(p.key, 'KINDLE_KEY')) return reply_({ error: 'key' });
@@ -85,6 +92,7 @@ function doGet(e) {
   });
   const phone = parse_(state.phone) || { at: 0, waiting: 0 };
   const read = parse_(state.read);
+  const list = readingList_(false);
   return reply_({
     at: now,
     phone_at: phone.at,
@@ -92,6 +100,8 @@ function doGet(e) {
     needs: messages_(state),
     events: events_(now),
     read: read ? { title: read.title, url: read.url, source: read.source } : undefined,
+    // Only when the Kindle doesn't have this version yet
+    list: list && list.v !== p.list ? list : undefined,
   });
 }
 
@@ -252,6 +262,46 @@ function pickRead_(now) {
       return;
     }
   }
+}
+
+/** The reading list: { v: its version, items: [[title, url, where], ...] }, or null */
+function readingList_(fresh) {
+  const id = (/[A-Za-z0-9_-]{25,}/.exec(
+    PropertiesService.getScriptProperties().getProperty('READING_LIST') || '') || [])[0];
+  if (!id) return null;
+  const cache = CacheService.getScriptCache();
+  const saved = parse_(cache.get('list'));
+  if (saved && !fresh) return saved;
+  try {
+    const items = links_(UrlFetchApp.fetch(
+      'https://docs.google.com/document/d/' + id + '/export?format=md').getContentText());
+    if (!items.length) throw new Error('no links in it. Is it shared as "Anyone with the link"?');
+    const list = { v: hash_(JSON.stringify(items)).replace(/\W/g, '').slice(0, 12), items };
+    cache.put('list', JSON.stringify(list), 21600);
+    return list;
+  } catch (err) {
+    console.warn('Reading list: ' + err);
+    return saved;
+  }
+}
+
+/** Every [title](address) in a text, with what follows the dash: author, *magazine* */
+function links_(text) {
+  const plain = text.replace(/\\([^\w\s])/g, '$1') // the export escapes [ ] ( ) *
+    .replace(/\[(https?:\/\/[^\]\s]+)\]\([^)\s]*\)/g, '$1'); // an address linked to itself
+  const found = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)([^•|\n[]*)/g;
+  const seen = {};
+  const out = [];
+  for (const [, title, address, rest] of plain.matchAll(found)) {
+    const url = address.replace(/^http:/, 'https:');
+    const name = cut_(title.replace(/[*_]{2,}|^\W*?["“]|["”]\W*?$/g, ''), 120);
+    // A site's front page isn't an article
+    if (!name || seen[url] || url.length > 500 || /^https:\/\/[^/]+\/?$/.test(url)) continue;
+    seen[url] = true;
+    const by = rest.replace(/^[\s—–-]+/, '');
+    out.push([name, url, cut_((/\*([^*]+)\*/.exec(by) || [])[1] || by.replace(/[*_]/g, ''), 40)]);
+  }
+  return out.slice(0, MAX_LIST);
 }
 
 function rss_(xml) {

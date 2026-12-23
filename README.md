@@ -78,7 +78,8 @@ sentence of that book*.
   **Settings > Pixel theme > Halftone transitions**.
 - **Dashboard:** press power and, before your book, you get only what needs you:
   the few messages that matter, your next events and one article a day, which
-  **SAVE AS BOOK** adds to your library. On top is the time and a small strip of sky
+  **SAVE AS BOOK** adds to your library. The articles can come from a Google Doc of
+  your own; tap the title to see that list, with what's read and what isn't. On top is the time and a small strip of sky
   that follows the real weather; tap it for the next 12 hours. **CONTINUE** goes
   back to your page, **LIBRARY** to your books.
   Messages come from a small Android app ([`pixel/phone`](pixel/phone/README.md)) through a

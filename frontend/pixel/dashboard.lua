@@ -10,7 +10,7 @@ The dashboard: what you see when you press power, before the book.
     ------------------------------------------
     11:00  DENTIST                  IN 1 H 18
     ------------------------------------------
-    ONE GOOD READ, QUANTA      [SAVE AS BOOK]
+    READING LIST, 3 OF 16 READ [SAVE AS BOOK]
     ▶ CONTINUE MOBY DICK              LIBRARY
 
 Messages lead. The weather is one line and a strip of sky; tap the strip for the
@@ -28,6 +28,7 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Paint = require("pixel/paint")
+local Reads = require("pixel/reads")
 local Scene = require("pixel/scene")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
@@ -349,12 +350,13 @@ function Dashboard:paintEvents(bb, left, yy, inner, now, n)
     return yy
 end
 
--- One article a day, with a button that turns it into a book. Needs 66 design px.
+-- One article a day, with a button that turns it into a book. Tapping the rest shows your
+-- whole reading list. Needs 66 design px.
 function Dashboard:paintRead(bb, left, yy, inner, read)
     local P = function(v) return self:P(v) end
     self:rule(bb, left, yy + P(8), inner)
     yy = yy + P(20)
-    local label = self.saving and "SAVING…" or read.saved and "OPEN" or self.save_failed and "TRY AGAIN" or "SAVE AS BOOK"
+    local label = self.saving and "SAVING…" or read.path and "OPEN" or self.save_failed and "TRY AGAIN" or "SAVE AS BOOK"
     local t = self:text(label, "vt", 23, Theme.paper)
     local w, h = t:getSize().w + 2 * P(13), P(44)
     local bx = left + inner - w
@@ -362,16 +364,23 @@ function Dashboard:paintRead(bb, left, yy, inner, read)
     t:paintTo(bb, bx + P(13), yy + P(1) + floor((h - t:getSize().h) / 2))
     t:free()
     local tw = inner - w - P(16)
-    self:put(bb, "ONE GOOD READ" .. (read.source ~= "" and ", " .. Theme.upper(read.source) or ""), "vt", 22,
+    local head = read.total and string.format("READING LIST, %d OF %d READ", read.count, read.total)
+        or "ONE GOOD READ" .. (read.source ~= "" and ", " .. Theme.upper(read.source) or "")
+    self:put(bb, head, "vt", 22,
         left, yy, 24, { color = GREY, max_width = tw })
     self:put(bb, read.title, "mono", 16, left, yy + P(24), 22, { max_width = tw })
     self:target(bx - P(10), yy - P(8), w + P(36), h + P(18), function() self:onRead(read) end)
+    if read.total then
+        self:target(left, yy - P(8), tw, h + P(18), function()
+            Reads.show(function(article) self:onRead(article) end, function() UIManager:setDirty(self, "ui") end)
+        end)
+    end
     return yy + P(46)
 end
 
 function Dashboard:onRead(read)
     if self.saving then return end
-    if read.saved then
+    if read.path then
         local ui = self.ui
         UIManager:close(self)
         return require("apps/filemanager/filemanagerutil").openFile(ui, read.path)
@@ -391,7 +400,7 @@ function Dashboard:paintFeed(bb, x, y, now)
     local P = function(n) return self:P(n) end
     local left, inner = x + P(26), self.width - 2 * P(26)
     local bottom = y + self.height - P(70)
-    local needs, read = Brief.needs(now), Brief.read()
+    local needs, read = Brief.needs(now), Brief.read(now)
     -- Old data says so, instead of pretending to be current
     local stale = now - needs.at > 15 * 60 and ("AS OF " .. (sameDay(needs.at, now) and "" or os.date("%a ", needs.at):upper())
         .. Dashboard.clock(needs.at)) or nil
