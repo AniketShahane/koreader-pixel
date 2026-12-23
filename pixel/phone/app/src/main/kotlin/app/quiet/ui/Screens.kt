@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -188,9 +191,12 @@ private fun Sorting(state: State, actions: Actions) {
     Dashes()
     Title("Always show these people")
     ch.stars.sorted().forEach { name -> Toggle(name, true) { actions.choose(ch.copy(stars = ch.stars - name)) } }
-    var name by rememberSaveable { mutableStateOf("") }
-    Field(name, "Name, as your phone shows it") { name = it }
-    Button("Add", solid = false, enabled = name.isNotBlank()) { actions.choose(ch.copy(stars = ch.stars + name.trim())); name = "" }
+    val name = rememberTextFieldState()
+    Field(name, "Name, as your phone shows it", 60)
+    Button("Add", solid = false, enabled = name.text.isNotBlank()) {
+        actions.choose(ch.copy(stars = ch.stars + name.text.trim().toString()))
+        name.clearText()
+    }
     val apps = (ch.always.map { it to "Always" } + ch.never.map { it to "Never" }).sortedBy { it.first }
     if (apps.isNotEmpty()) {
         Dashes()
@@ -249,14 +255,14 @@ private fun Setup(state: State, actions: Actions, clock: () -> Long) {
             Body("Connected. Your script passes messages on, but can't read them.")
             Button("Connect again", solid = false) { again = true }
         } else {
-            var address by remember { mutableStateOf("") }
-            var code by remember { mutableStateOf("") }
+            val address = remember { TextFieldState() } // not saved anywhere
+            val code = remember { TextFieldState() }
             Body("Paste your script's address. Then run pair in the script and type the 8 digits it shows.")
-            Field(address, "https://script.google.com/…") { address = it.take(300) }
-            Field(code, "8 digits", digits = true) { code = it.take(12) }
-            Button(if (state.busy) "Connecting…" else "Connect", enabled = !state.busy && address.isNotBlank() && code.count(Char::isDigit) == 8) {
-                actions.connectGoogle(address, code)
-                code = ""
+            Field(address, "https://script.google.com/…", 300)
+            Field(code, "8 digits", 12, digits = true)
+            Button(if (state.busy) "Connecting…" else "Connect", enabled = !state.busy && address.text.isNotBlank() && code.text.count(Char::isDigit) == 8) {
+                actions.connectGoogle(address.text.toString(), code.text.toString())
+                code.clearText()
                 again = false
             }
         }
@@ -303,7 +309,7 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
 
 @Composable
 private fun AskClaude(state: State, actions: Actions) {
-    var key by remember { mutableStateOf("") }
+    val key = remember { TextFieldState() }
     Body("The phone decides most messages itself. For unclear ones it can ask Claude \"does this need them today?\"")
     Body("Claude sees the text without the sender's name, numbers, links or addresses. Login codes and anything about money are never sent.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
@@ -312,8 +318,11 @@ private fun AskClaude(state: State, actions: Actions) {
         Body("At most ${Prefs.DAILY} questions a day.", color = c.grey, size = 13.sp)
         Button("Remove key", solid = false) { actions.setClaude("", false, state.model) }
     } else {
-        Field(key, "Anthropic API key", secret = true) { key = it.take(300) }
+        Field(key, "Anthropic API key", 300, secret = true)
         Body("Make a separate key with a low spending limit for this.", color = c.grey, size = 13.sp)
-        Button("Save key", enabled = key.trim().startsWith("sk-")) { actions.setClaude(key, true, state.model); key = "" }
+        Button("Save key", enabled = key.text.trim().startsWith("sk-")) {
+            actions.setClaude(key.text.toString(), true, state.model)
+            key.clearText()
+        }
     }
 }

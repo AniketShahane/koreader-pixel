@@ -439,7 +439,9 @@ function Brief.background(urls, done)
         local out = {}
         for name, url in pairs(urls) do
             local ok, code, body = pcall(name == "feed" and Secure.get or Drive.fetch, url)
-            if ok and code == 200 then out[name] = body else out[name .. "_error"] = tostring(code) end
+            -- (a crash could quote the address, which holds the key)
+            if ok and code == 200 then out[name] = body
+            else out[name .. "_error"] = ok and tostring(code or body) or "failed" end
         end
         return out
     end, 90, done)

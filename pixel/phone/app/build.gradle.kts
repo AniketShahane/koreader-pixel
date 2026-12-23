@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "app.quiet"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "app.quiet"

@@ -10,9 +10,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -35,8 +41,6 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -110,20 +114,23 @@ fun Dashes(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Field(value: String, hint: String, modifier: Modifier = Modifier, secret: Boolean = false, digits: Boolean = false, onChange: (String) -> Unit) =
-    BasicTextField(
-        value, onChange, modifier.fillMaxWidth(), singleLine = true,
-        textStyle = TextStyle(color = c.ink, fontFamily = Mono, fontSize = 15.sp), cursorBrush = SolidColor(c.ink),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        // Not something a keyboard should learn or suggest
+fun Field(state: TextFieldState, hint: String, max: Int, secret: Boolean = false, digits: Boolean = false) {
+    val style = TextStyle(color = c.ink, fontFamily = Mono, fontSize = 15.sp)
+    val limit = InputTransformation.maxLength(max)
+    val frame = TextFieldDecorator { inner ->
+        Box(Modifier.border(2.dp, c.ink).padding(horizontal = 12.dp, vertical = 13.dp)) {
+            if (state.text.isEmpty()) Body(hint, color = c.grey, size = 15.sp, lines = 1)
+            inner()
+        }
+    }
+    // Hidden as you type, and can't be copied out again
+    if (secret) BasicSecureTextField(state, Modifier.fillMaxWidth(), textStyle = style, inputTransformation = limit,
+        cursorBrush = SolidColor(c.ink), decorator = frame)
+    // Not something a keyboard should learn or suggest
+    else BasicTextField(state, Modifier.fillMaxWidth(), textStyle = style, inputTransformation = limit, lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = if (digits) KeyboardType.Number else KeyboardType.Password),
-        decorationBox = { inner ->
-            Box(Modifier.border(2.dp, c.ink).padding(horizontal = 12.dp, vertical = 13.dp)) {
-                if (value.isEmpty()) Body(hint, color = c.grey, size = 15.sp, lines = 1)
-                inner()
-            }
-        },
-    )
+        cursorBrush = SolidColor(c.ink), decorator = frame)
+}
 
 /** The night over the lake, in dots: brighter means bigger. Drawn once. */
 @Composable
