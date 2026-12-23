@@ -485,7 +485,9 @@ function TextEditor:saveFileContent(file_path, content, caller_callback)
 end
 
 function TextEditor:deleteFile(file_path)
+    local undelete = require("pixel/driveledger").deleting(file_path)
     local ok, err = os.remove(file_path)
+    if not ok then undelete() end
     if ok then
         logger.info("TextEditor: deleted file", file_path)
         return true

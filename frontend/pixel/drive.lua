@@ -12,10 +12,13 @@ Setup (once):
   use the official Drive API. Without one, the public folder page is read.
 
 SYNC (library bar) lists the folder and downloads every book that isn't on
-the Kindle yet into the home folder. It never deletes or overwrites anything.
+the Kindle yet into the home folder. It never overwrites a book or changes
+anything in Drive. A book you delete in KOReader stays deleted, and a book you
+already have isn't downloaded twice (see pixel/driveledger.lua).
 ]]
 
 local DataStorage = require("datastorage")
+local Ledger = require("pixel/driveledger")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
@@ -395,45 +398,151 @@ function Drive.saveArticle(url, path)
 end
 
 --- Blocking sync. Returns a summary table, or nil and an error.
--- { added = {names}, skipped = n, failed = {name = err}, others = n }
+-- { added = {names}, skipped = n, deleted = n, failed = {name = err}, others = n,
+--   changes = {ledger entries}, seq = n }
+-- It runs in a helper process, so it doesn't write the ledger: the caller
+-- passes the result to Drive.finishSync.
 function Drive.sync()
     local folder = Drive.getFolderId()
     if not folder then return nil, "no folder set" end
+    local dir = Drive.targetDir()
+    if lfs.attributes(dir, "mode") ~= "directory" then return nil, "the book folder isn't there" end
+    local data = Ledger.snapshot()
     local key = Drive.getKey()
     local files, err = Drive.list(folder, key)
     if not files then return nil, err end
-    local dir = Drive.targetDir()
-    local res = { added = {}, skipped = 0, failed = {}, others = 0, other_names = {}, not_link_ids = {} }
+    local res = { added = {}, skipped = 0, deleted = 0, failed = {}, others = 0, other_names = {},
+        not_link_ids = {}, changes = {}, seq = data.seq }
+
+    local lib -- every book on the Kindle; only scanned when something is new or missing
+    local function library()
+        lib = lib or Ledger.index(dir)
+        return lib
+    end
+    local function target(name) return Ledger.canon(dir .. "/" .. safeName(name)) end
+
+    local function setHere(f, path, url)
+        local old = data.books[f.id]
+        local b = { id = f.id, state = "here", name = f.name, path = path, url = url or old and old.url,
+            size = fileSize(path), md5 = util.partialMD5(path) }
+        data.books[f.id] = b
+        table.insert(res.changes, b)
+    end
+    local function setDeleted(f, path, at)
+        local b = { id = f.id, state = "deleted", name = f.name, path = path, deleted_at = at }
+        data.books[f.id] = b
+        table.insert(res.changes, b)
+        res.deleted = res.deleted + 1
+    end
+
+    -- Is this Drive file dealt with already? `names`: what it may be called here.
+    local function settled(f, names)
+        local b = data.books[f.id]
+        if b then
+            if fileSize(b.path) then
+                if b.state ~= "here" then setHere(f, b.path) end
+                res.skipped = res.skipped + 1
+                return true, b.path
+            elseif b.state == "deleted" then
+                res.deleted = res.deleted + 1
+                return true
+            end
+        end
+        local paths = b and { b.path } or {}
+        for _, name in ipairs(names) do table.insert(paths, target(name)) end
+        for _, path in ipairs(paths) do
+            local p = not fileSize(path) and Ledger.pendingDelete(data, path)
+            if p then
+                setDeleted(f, path, p.at)
+                return true
+            end
+        end
+        local found
+        if b then
+            local taken = {}
+            for id, other in pairs(data.books) do
+                if id ~= f.id and other.state == "here" then taken[other.path] = true end
+            end
+            found = library():find(b, taken)
+        end
+        for _, name in ipairs(names) do
+            if not found and fileSize(target(name)) then found = target(name) end
+            -- These are built on the way here, so a copy can't be told by its content
+            if not found and (f.google or #names > 1) then found = library():named(safeName(name)) end
+        end
+        if found then
+            setHere(f, found)
+            res.skipped = res.skipped + 1
+            return true, found
+        end
+        return false
+    end
+
+    -- Downloading can take minutes: look again at what was deleted meanwhile.
+    local function deletedMeanwhile(f, path)
+        local now = Ledger.snapshot()
+        local b = now.books[f.id]
+        local p = Ledger.pendingDelete(now, path)
+        if b and b.state == "deleted" or p then
+            setDeleted(f, path, p and p.at or b.deleted_at)
+            return true
+        end
+    end
+
+    -- A new file arrived at `path`. Keep it, unless it's a copy of a book that's here.
+    local function arrived(f, path, name, url)
+        local copy = library():copyOf(path)
+        if copy then
+            logger.info("Pixel/Drive: already here as", copy, "- dropping the copy", path)
+            os.remove(path)
+            setHere(f, copy, url)
+            res.skipped = res.skipped + 1
+            return
+        end
+        library():add(path, fileSize(path))
+        setHere(f, path, url)
+        table.insert(res.added, name)
+    end
+
     for _, f in ipairs(files) do
         local name = Drive.localName(f)
-        local path = dir .. "/" .. safeName(name)
+        local path = target(name)
         if not isBook(path) and Drive.mayBeLink(f) and Drive.not_links[f.id] then
             res.others = res.others + 1
             table.insert(res.other_names, f.name)
         elseif not isBook(path) and Drive.mayBeLink(f) then
             local epub_name = name .. ".epub"
-            local epub_path = dir .. "/" .. safeName(epub_name)
-            if fileSize(epub_path) or fileSize(dir .. "/" .. safeName(name .. ".pdf")) then
-                res.skipped = res.skipped + 1
+            local epub_path = target(epub_name)
+            local done, here = settled(f, { epub_name, name .. ".pdf" })
+            if done then
                 -- Saved before links were remembered: look up its URL once, for its cover
                 local DefaultCover = require("pixel/defaultcover")
-                if fileSize(epub_path) and not DefaultCover.knownLink(epub_path) then
+                if here and here:match("%.epub$") and not DefaultCover.knownLink(here) then
                     local text = Drive.readSmall(f, key)
-                    DefaultCover.rememberLink(epub_path, Drive.parseLink(text) or false,
-                        lfs.attributes(epub_path, "modification"))
+                    DefaultCover.rememberLink(here, Drive.parseLink(text) or false,
+                        lfs.attributes(here, "modification"))
                 end
             else
                 local text, rerr = Drive.readSmall(f, key)
                 local url = Drive.parseLink(text)
+                local same -- the same link, saved to Drive under another name
+                for _, b in pairs(data.books) do
+                    if url and b.url == url and b.state == "here" and fileSize(b.path) then same = b.path end
+                end
                 if not url then
                     if rerr then logger.info("Pixel/Drive: not a link", f.name, rerr) end
                     if text or rerr == "too big" then table.insert(res.not_link_ids, f.id) end
                     res.others = res.others + 1
                     table.insert(res.other_names, f.name)
-                else
+                elseif same then
+                    setHere(f, same, url)
+                    res.skipped = res.skipped + 1
+                elseif not deletedMeanwhile(f, epub_path) then
+                    library() -- scan before the new file is there
                     local ok, saved = Drive.saveArticle(url, epub_path)
                     if ok then
-                        table.insert(res.added, saved and saved:match("([^/]+)$") or epub_name)
+                        saved = saved and Ledger.canon(saved) or epub_path
+                        arrived(f, saved, saved:match("([^/]+)$"), url)
                     else
                         logger.warn("Pixel/Drive: saving link failed", f.name, url, saved)
                         res.failed[f.name] = saved
@@ -443,20 +552,25 @@ function Drive.sync()
         elseif not isBook(path) then
             res.others = res.others + 1
             table.insert(res.other_names, f.name)
-        else
-            if fileSize(path) then
-                res.skipped = res.skipped + 1
+        elseif not settled(f, { name }) and not deletedMeanwhile(f, path) then
+            library()
+            local ok, derr = Drive.download(f, path, key)
+            if ok then
+                arrived(f, path, name)
             else
-                local ok, derr = Drive.download(f, path, key)
-                if ok then table.insert(res.added, name)
-                else
-                    logger.warn("Pixel/Drive: download failed", f.name, derr)
-                    res.failed[f.name] = derr
-                end
+                logger.warn("Pixel/Drive: download failed", f.name, derr)
+                res.failed[f.name] = derr
             end
         end
     end
     return res
+end
+
+--- Back in the main process: remember what a sync found out.
+function Drive.finishSync(res)
+    Drive.rememberNotLinks(res)
+    local ok, err = pcall(Ledger.apply, res.changes, res.seq)
+    if not ok then logger.warn("Pixel/Drive: can't update the ledger", err) end
 end
 
 local function summary(res)
@@ -472,6 +586,7 @@ local function summary(res)
         end
     end
     if res.skipped > 0 then table.insert(lines, res.skipped .. " already here.") end
+    if (res.deleted or 0) > 0 then table.insert(lines, res.deleted .. " you deleted, left in Drive.") end
     local nf = 0
     for name, e in pairs(res.failed) do
         nf = nf + 1
@@ -537,7 +652,7 @@ function Drive.syncInteractive(fm)
             UIManager:close(wait)
             Drive.busy = false
             if res then
-                Drive.rememberNotLinks(res)
+                Drive.finishSync(res)
                 Drive.last_sync = os.time()
                 res.added = res.added or {}
                 res.failed = res.failed or {}
@@ -618,7 +733,7 @@ function Drive.autoSync(why)
         end
         local ok, res = pcall(require("rapidjson").decode, raw:sub(2))
         if not ok or type(res) ~= "table" then return end
-        Drive.rememberNotLinks(res)
+        Drive.finishSync(res)
         local added = res.added or {}
         if #added > 0 then
             refreshLibrary()
