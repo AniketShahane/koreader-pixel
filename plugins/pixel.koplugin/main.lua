@@ -12,6 +12,7 @@ In the reader it:
 The library and sleep screen are themed by the core hooks, not here.
 ]]
 
+local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -425,6 +426,42 @@ function Pixel:editDriveFolder(touchmenu_instance)
     dialog:onShowKeyboard()
 end
 
+-- Books deleted here that are still in Drive: tap one to download it again.
+function Pixel:showDeletedBooks(touchmenu_instance)
+    local Menu = require("ui/widget/menu")
+    local Ledger = require("pixel/driveledger")
+    local menu
+    local items = {}
+    for _i, book in ipairs(Ledger.deletedBooks()) do
+        table.insert(items, {
+            text = book.name,
+            mandatory = os.date("%Y-%m-%d", book.deleted_at),
+            callback = function()
+                UIManager:show(ConfirmBox:new{
+                    text = T(_("Bring this book back from Google Drive?\n\n%1"), book.name),
+                    ok_text = _("Bring back"),
+                    ok_callback = function()
+                        UIManager:close(menu)
+                        Ledger.restore(book.path)
+                        if touchmenu_instance then touchmenu_instance:updateItems() end
+                        require("pixel/drive").syncInteractive(self.ui.file_chooser and self.ui or nil)
+                    end,
+                })
+            end,
+        })
+    end
+    menu = Menu:new{
+        title = _("Deleted books"),
+        item_table = items,
+        is_borderless = true,
+        is_popout = false,
+        covers_fullscreen = true,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+    }
+    UIManager:show(menu)
+end
+
 function Pixel:addToMainMenu(menu_items)
     local Claude = require("pixel/claude")
     local function toggle(key, after)
@@ -525,6 +562,15 @@ function Pixel:addToMainMenu(menu_items)
                     {
                         text = _("Sync now"),
                         callback = function() require("pixel/drive").syncInteractive(self.ui.file_chooser and self.ui or nil) end,
+                    },
+                    {
+                        text_func = function()
+                            return T(_("Deleted books: %1"), #require("pixel/driveledger").deletedBooks())
+                        end,
+                        help_text = _("Books you deleted here. They're still in Google Drive, but sync leaves them out. Tap one to bring it back."),
+                        enabled_func = function() return #require("pixel/driveledger").deletedBooks() > 0 end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance) self:showDeletedBooks(touchmenu_instance) end,
                     },
                     {
                         text_func = function()
