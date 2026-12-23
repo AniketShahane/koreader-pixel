@@ -47,7 +47,7 @@ data class State(
     val kindle: Boolean = false,
     val claudeKey: Boolean = false,
     val claudeOn: Boolean = false,
-    val model: String = Claude.OPUS,
+    val model: String = Claude.SONNET,
     val sorted: List<Pair<Note, Verdict>> = emptyList(),
     val choices: Choices = Choices(),
     val sentAt: Long? = null,

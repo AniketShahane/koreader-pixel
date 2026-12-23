@@ -15,7 +15,7 @@ class Prefs(context: Context) {
     var kindle by flag("kindle")       // the Kindle has picked up its code
     var claudeOn by flag("claude_on")
     var model: String
-        get() = p.getString("model", null) ?: Claude.OPUS
+        get() = if (p.getString("model", null) == Claude.HAIKU) Claude.HAIKU else Claude.SONNET
         set(v) = p.edit { putString("model", v) }
 
     /** One more question to Claude today? Keeps a flood of messages from costing money. */

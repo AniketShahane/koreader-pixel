@@ -36,7 +36,7 @@ class Claude(key: String, private val model: String, baseUrl: String? = null) : 
     override fun close() = client.close()
 
     companion object {
-        const val OPUS = "claude-opus-5-6"
+        const val SONNET = "claude-sonnet-5-6"
         const val HAIKU = "claude-haiku-5-5"
 
         private val FORMAT = JsonOutputFormat.builder().schema(
