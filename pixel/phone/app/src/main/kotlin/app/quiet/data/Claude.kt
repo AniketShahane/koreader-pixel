@@ -1,5 +1,6 @@
 package app.quiet.data
 
+import app.quiet.domain.Choices
 import app.quiet.domain.Note
 import app.quiet.domain.Question
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
@@ -18,13 +19,13 @@ class Claude(key: String, private val model: String, baseUrl: String? = null) : 
         .timeout(Duration.ofSeconds(25)).maxRetries(0).build()
 
     /** Null when there's no usable answer. */
-    fun needsYou(n: Note): Boolean? {
+    fun needsYou(n: Note, c: Choices = Choices(), now: String = ""): Boolean? {
         val answer = client.messages().create(
             MessageCreateParams.builder()
                 .model(model)
                 .maxTokens(2048L)
                 .system(Question.SYSTEM)
-                .addUserMessage(Question.ask(n))
+                .addUserMessage(Question.ask(n, c, now))
                 .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).format(FORMAT).build())
                 .build()
         )

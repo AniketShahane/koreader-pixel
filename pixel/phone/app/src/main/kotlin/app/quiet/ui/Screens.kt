@@ -227,6 +227,12 @@ private fun Sorting(state: State, actions: Actions) {
         Button("Keep a log", solid = false) { actions.keepLog(true) }
     }
     Dashes()
+    Title("Your name")
+    val me = remember { TextFieldState(ch.me) }
+    Body("So a group chat only gets through when someone means you.")
+    Field(me, "What people call you", 40)
+    Button("Save", solid = false, enabled = me.text.toString().trim() != ch.me) { actions.choose(ch.copy(me = me.text.toString().trim())) }
+    Dashes()
     Title("Always show these people")
     ch.stars.sorted().forEach { name -> Toggle(name, true) { actions.choose(ch.star(name, false)) } }
     val name = rememberTextFieldState()
@@ -432,11 +438,16 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
 @Composable
 private fun AskClaude(state: State, actions: Actions) {
     val key = remember { TextFieldState() }
-    Body("The phone decides most messages itself. For unclear ones it can ask Claude: does this need an answer today?")
-    Body("Claude sees the text without the sender's name, numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
+    Body("The phone decides most messages itself. For unclear ones it can ask Claude: would you regret seeing this three hours late?")
+    Body("Claude sees the text, the hour and the weekday, but not the sender's name, phone numbers, links or addresses. Messages with words about codes, money or health stay here, but a list of words can't catch everything.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
         Toggle("Ask Claude", state.claudeOn) { actions.setClaude(null, it, state.model) }
         Toggle("Use Haiku, about 20 times cheaper than Sonnet", state.model == Claude.HAIKU) { actions.setClaude(null, state.claudeOn, if (it) Claude.HAIKU else Claude.SONNET) }
+        val about = remember { TextFieldState(state.choices.about) }
+        Body("What matters to you right now? Claude reads this with every question.")
+        Field(about, "I'm moving house, so the landlord and movers matter. Work can wait after 6.", 500)
+        Button("Save", solid = false, enabled = about.text.toString().trim() != state.choices.about) { actions.choose(state.choices.copy(about = about.text.toString().trim())) }
+        Body("Names of people don't help here, because Claude doesn't see who wrote. Choose people under Sorting.", color = c.grey, size = 13.sp)
         Body("At most ${Prefs.DAILY} questions a day.", color = c.grey, size = 13.sp)
         Button("Remove key", solid = false) { actions.setClaude("", false, state.model) }
     } else {

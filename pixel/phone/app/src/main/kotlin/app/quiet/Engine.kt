@@ -24,6 +24,7 @@ import app.quiet.domain.Entry
 import app.quiet.domain.Kind
 import app.quiet.domain.Note
 import app.quiet.domain.Pace
+import app.quiet.domain.Question
 import app.quiet.domain.Rules
 import app.quiet.domain.Snapshot
 import app.quiet.domain.Verdict
@@ -46,6 +47,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.Inet4Address
+import java.time.ZonedDateTime
 import java.util.Collections
 
 data class Pairing(val code: String, val until: Long)
@@ -115,6 +117,7 @@ class Engine(private val app: Context) {
             SyncWorker.heartbeat(app)
             prefs.beat = true
         }
+        scope.launch { Listener.instance?.notes()?.forEach(::log) } // what came in while nobody listened
         plan(Pace.BURST)
     }
 
@@ -207,7 +210,7 @@ class Engine(private val app: Context) {
         val id = id(n)
         val yes = answers[id] ?: run {
             if (!prefs.mayAsk(now() / 86_400)) return fallback
-            runCatching { Claude(keys.claude, prefs.model).use { it.needsYou(n) } }.getOrNull()?.also { answers[id] = it }
+            runCatching { Claude(keys.claude, prefs.model).use { it.needsYou(n, choices, Question.moment(ZonedDateTime.now())) } }.getOrNull()?.also { answers[id] = it }
         } ?: return fallback
         return if (yes) Verdict(Kind.SHOW, "Claude: needs you") else Verdict(Kind.COUNT, "Claude: can wait")
     }
@@ -269,6 +272,7 @@ class Engine(private val app: Context) {
     }
 
     fun choose(c: Choices) {
+        if (c.about != choices.about || c.me != choices.me) answers.clear() // Claude may see it differently now
         choices = c
         prefs.choices = c
         publish()

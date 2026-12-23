@@ -28,12 +28,13 @@ object Diary {
     const val DAYS = 14
     private const val TEXT = 200
 
-    fun id(n: Note): String = Seal.hex(MessageDigest.getInstance("SHA-256").digest("${n.key}|${Snapshot.mark(n)}".toByteArray())).take(20)
+    fun id(n: Note): String = hash("${n.key}|${Snapshot.mark(n)}")
+    private fun hash(s: String) = Seal.hex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray())).take(20)
 
-    /** Null for what isn't a message at all. Of a possible login code only the app's name is kept: not a word, not who, not even a fingerprint. */
+    /** Null for what isn't a message at all. Of a possible login code only the app's name is kept: not a word, not who, not even a fingerprint of the text. */
     fun entry(n: Note, v: Verdict): Entry? = when {
         v.kind != Kind.DROP -> Entry(id(n), n.at, n.pkg, Snapshot.cut(n.app, 40), Snapshot.cut(if (n.group == null) n.who else "${n.who}, ${n.group}", 80), Snapshot.cut(n.text, TEXT), n.person, v.kind, v.why)
-        v.why == Rules.CODE -> Entry(Seal.hex(Seal.bytes(10)), n.at, n.pkg, Snapshot.cut(n.app, 40), "", "", false, v.kind, v.why)
+        v.why == Rules.CODE -> Entry(hash("${n.key}|${n.at}"), n.at, n.pkg, Snapshot.cut(n.app, 40), "", "", false, v.kind, v.why)
         else -> null
     }
 

@@ -8,11 +8,14 @@ on the phone and is only counted.
 
 1. **Stays on the phone:** anything that looks like a login code or password, and what Android or
    the app marked as secret. When in doubt it stays, and **Sorting** says so.
-2. **Shown:** people and apps you chose, priority conversations, missed calls,
-   money warnings ("was this you?"), deliveries today, changed flights, and
-   messages to you that sound urgent.
-3. **Counted only:** promotions, social apps, group chats, small talk ("ok", 😂), the rest.
-4. **Unclear messages to you:** shown, or, if you give the app a Claude API key, Claude decides.
+2. **Shown:** people and apps you chose, priority conversations, missed calls, money, security and safety
+   warnings, changed flights and trains, someone at the door, emergencies, and messages to you that sound urgent.
+3. **Counted only:** promotions, social apps, parcels, reminders, email, small talk ("ok", 😂), links from unknown
+   numbers, group chats that don't mean you, the rest.
+4. **Other messages to you:** if you give the app a Claude API key, Claude decides. The question is always the same:
+   would you regret seeing this three hours late? Without Claude, talk that can clearly wait does, and the rest is shown.
+
+`app/src/test/resources/examples.tsv` has some 200 made-up notifications with what should happen to them.
 
 **Sorting** lists what came in with the reason, and lets you change it.
 
@@ -37,7 +40,7 @@ letting an app wait. **Copy summary** gives app names, reasons and counts to tun
 | Google script | Sealed text, a random name per message, its time, and how many others wait |
 | Home Wi-Fi, while pairing | Sealed noise |
 | Kindle | The messages shown. After a day they are hidden, and deleted the next time it wakes or sleeps |
-| Claude (optional) | The text of an unclear message, without the sender's name, numbers, links and addresses |
+| Claude (optional) | The text of an unclear message, without the sender's name, phone numbers, links and addresses; the hour and weekday; and what you wrote about what matters to you |
 
 - **Sealed** means AES-256-GCM with a random key made on the phone. Only the Kindle gets a copy,
   over your own Wi-Fi, locked with a 16-character code that lives as long as the screen it's on.

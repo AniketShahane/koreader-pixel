@@ -69,7 +69,7 @@ expect("Setup isn't finished")
 expect("sorted on this phone")
 tap("Sorting", scroll=False)
 expect("Parcel")
-expect("Delivery today")
+expect("Order or parcel")
 expect("Promotion")
 expect("stays on this phone")
 if "482913" in words():
