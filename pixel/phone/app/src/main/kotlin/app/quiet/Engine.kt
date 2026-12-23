@@ -20,6 +20,8 @@ import app.quiet.domain.Snapshot
 import app.quiet.domain.Verdict
 import app.quiet.notify.Listener
 import app.quiet.notify.SyncWorker
+import com.anthropic.errors.AnthropicException
+import com.anthropic.errors.UnauthorizedException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -260,20 +262,34 @@ class Engine(private val app: Context) {
     // ------------------------------------------------------------ Claude
 
     fun setClaude(key: String?, on: Boolean, model: String) {
+        if (key != null) state.update { it.copy(busy = true, problem = null) }
         scope.launch {
             one.withLock {
-                if (key != null) {
-                    val k = keys.copy(claude = key.trim())
-                    secrets.save(k)
-                    keys = k
-                }
+                if (key != null) saveClaude(key.trim())
                 prefs.claudeOn = on && keys.claude.isNotEmpty()
                 prefs.model = model
                 answers.clear()
             }
+            // Try it with a made-up message, so a key that doesn't work shows now
+            val problem = if (key.isNullOrBlank()) null else try {
+                Claude(keys.claude, model).use { it.needsYou(Note("", "", "", "", "Can you bring the tent on Friday?", 0, person = true)) }
+                null
+            } catch (_: UnauthorizedException) {
+                one.withLock { saveClaude(""); prefs.claudeOn = false }
+                "Anthropic didn't accept that key."
+            } catch (_: AnthropicException) {
+                "The key is saved, but Claude didn't answer. Check your network, and that your account has credit."
+            }
+            state.update { it.copy(busy = false, problem = problem) }
             publish()
             changed(soon = false)
         }
+    }
+
+    private fun saveClaude(key: String) {
+        val k = keys.copy(claude = key)
+        secrets.save(k)
+        keys = k
     }
 
     /** Take everything off the Kindle and the script, then forget every key and choice. */

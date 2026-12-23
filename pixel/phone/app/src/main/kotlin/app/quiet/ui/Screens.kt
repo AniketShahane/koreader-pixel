@@ -23,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,7 +69,7 @@ private val TABS = listOf("Now", "Sorting", "Setup")
 @Composable
 fun QuietScreens(state: State, actions: Actions, first: Int? = null, clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
     CompositionLocalProvider(LocalColors provides systemColors()) {
-        var tab by rememberSaveable { mutableStateOf(first ?: if (state.ready) 0 else 2) }
+        var tab by rememberSaveable { mutableIntStateOf(first ?: if (state.ready) 0 else 2) }
         Column(Modifier.fillMaxSize().background(c.paper)) {
             Header(state, clock())
             Column(
@@ -156,8 +157,10 @@ private fun Now(state: State, actions: Actions, now: Long, toSetup: () -> Unit) 
 
 @Composable
 private fun Line(n: Note, right: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
-    Big(n.who, 27.sp, Modifier.weight(1f, fill = false), lines = 1)
-    Big(n.app, 19.sp, Modifier.weight(.6f), c.grey, 1)
+    Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+        Big(n.who, 27.sp, Modifier.weight(1f, fill = false), lines = 1)
+        Big(n.app, 19.sp, color = c.grey, lines = 1)
+    }
     Big(right, 19.sp, color = c.grey, lines = 1)
 }
 
@@ -310,7 +313,7 @@ private fun Kindle(state: State, actions: Actions, clock: () -> Long) {
 @Composable
 private fun AskClaude(state: State, actions: Actions) {
     val key = remember { TextFieldState() }
-    Body("The phone decides most messages itself. For unclear ones it can ask Claude \"does this need them today?\"")
+    Body("The phone decides most messages itself. For unclear ones it can ask Claude: does this need an answer today?")
     Body("Claude sees the text without the sender's name, numbers, links or addresses. Login codes and anything about money are never sent.", color = c.grey, size = 13.sp)
     if (state.claudeKey) {
         Toggle("Ask Claude", state.claudeOn) { actions.setClaude(null, it, state.model) }
@@ -320,7 +323,7 @@ private fun AskClaude(state: State, actions: Actions) {
     } else {
         Field(key, "Anthropic API key", 300, secret = true)
         Body("Make a separate key with a low spending limit for this.", color = c.grey, size = 13.sp)
-        Button("Save key", enabled = key.text.trim().startsWith("sk-")) {
+        Button(if (state.busy) "Checking…" else "Save key", enabled = !state.busy && key.text.trim().startsWith("sk-")) {
             actions.setClaude(key.text.toString(), true, state.model)
             key.clearText()
         }

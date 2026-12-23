@@ -45,6 +45,23 @@ jobs:
           ./gradlew --no-daemon --continue -PversionCode="$GITHUB_RUN_NUMBER" \
             :app:testDebugUnitTest -Proborazzi.test.record=true :app:lintRelease :app:assembleRelease
 
+      - name: Try the release build on an emulator
+        timeout-minutes: 15
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image="system-images;android-36;google_apis;x86_64"
+          sudo chmod 666 /dev/kvm
+          sdkmanager "$image" emulator platform-tools > /dev/null
+          echo no | avdmanager create avd -n quiet -k "$image" -d pixel_7 > /dev/null
+          emulator -avd quiet -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          # A throwaway key, only for this machine
+          keytool -genkeypair -keystore test.jks -storepass throwaway -alias t -keyalg RSA -dname CN=test 2> /dev/null
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --ks test.jks --ks-pass pass:throwaway \
+            --out test.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          sleep 10
+          python3 tools/emulator-test.py test.apk
+
       - name: Collect
         if: always()
         run: |

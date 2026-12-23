@@ -6,3 +6,4 @@ local.properties
 *.apk
 out/
 .kotlin/
+emulator.log

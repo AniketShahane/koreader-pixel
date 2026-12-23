@@ -41,7 +41,7 @@ class Secrets(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, chipKey())
         val tmp = File(file.path + ".new")
         tmp.writeBytes(cipher.iv + cipher.doFinal(o.toString().toByteArray()))
-        check(tmp.renameTo(file))
+        check(tmp.renameTo(file) && load() == k)
     }
 
     fun forget() {

@@ -18,7 +18,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -116,7 +116,7 @@ fun Dashes(modifier: Modifier = Modifier) {
 @Composable
 fun Field(state: TextFieldState, hint: String, max: Int, secret: Boolean = false, digits: Boolean = false) {
     val style = TextStyle(color = c.ink, fontFamily = Mono, fontSize = 15.sp)
-    val limit = InputTransformation.maxLength(max)
+    val limit = InputTransformation.maxLengthTrim(max)
     val frame = TextFieldDecorator { inner ->
         Box(Modifier.border(2.dp, c.ink).padding(horizontal = 12.dp, vertical = 13.dp)) {
             if (state.text.isEmpty()) Body(hint, color = c.grey, size = 15.sp, lines = 1)
