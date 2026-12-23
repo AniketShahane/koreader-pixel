@@ -79,7 +79,7 @@ if "quiet:send" in adb("shell", "dumpsys", "power").split("Wake Locks:")[-1].spl
 print("ok: the phone may sleep")
 # Silent notifications (music, downloads, maps) must not even reach the app: only 1, conversations, and 2, alerting
 policy = adb("shell", "su 0 abx2xml /data/system/notification_policy.xml - || su 0 cat /data/system/notification_policy.xml", check=False)
-types = re.search(r'app\.quiet/[^>]*>\s*<approved[^>]*types="(\d+)"', policy)
+types = re.search(r'app\.quiet/[^>]*>\s*<allowed[^>]*types="(\d+)"', policy)
 if not types or types[1] != "3":
     raise SystemExit("silent notifications reach the app: " + str(re.findall(r"<[^>]*app\.quiet[^>]*>[^>]*>", policy)))
 print("ok: silent notifications don't reach the app")
