@@ -1,0 +1,53 @@
+# Quiet: only the messages that need you, on your Kindle
+
+A small Android app (14 and up). It reads your notifications, picks the few that
+need you, and sends them sealed to the Kindle's dashboard. Everything else stays
+on the phone and is only counted.
+
+## How it decides
+
+1. **Stays on the phone:** anything that looks like a login code or password, and what Android or
+   the app marked as secret. When in doubt it stays, and **Sorting** says so.
+2. **Shown:** people and apps you chose, priority conversations, missed calls,
+   money warnings ("was this you?"), deliveries today, changed flights, and
+   messages to you that sound urgent.
+3. **Counted only:** promotions, social apps, group chats, small talk ("ok", 😂), the rest.
+4. **Unclear messages to you:** shown, or, if you give the app a Claude API key, Claude decides.
+
+**Sorting** lists what came in with the reason, and lets you change it.
+
+## What keeps it private
+
+| Where | What it can see |
+|---|---|
+| Phone | Everything, in memory only. No message is ever saved or logged |
+| Google script | Sealed text, a random name per message, its time, and how many others wait |
+| Home Wi-Fi, while pairing | Sealed noise |
+| Kindle | The messages shown. After a day they are hidden, and deleted the next time it wakes or sleeps |
+| Claude (optional) | The text of an unclear message, without the sender's name, numbers, links and addresses |
+
+- **Sealed** means AES-256-GCM with a random key made on the phone. Only the Kindle gets a copy,
+  over your own Wi-Fi, locked with a 16-character code that lives as long as the screen it's on.
+- Keys are stored encrypted by a key that can't leave the phone's secure hardware, and left out of backups.
+- Only encrypted connections, only to Google's script address (and Anthropic, if you turn Claude on).
+- Messages with words about money, codes or health are kept from Claude. A list of words can't catch
+  everything, so leave Claude off if that matters. It can answer only yes or no, so a message can't
+  trick it into anything else. At most 60 questions a day.
+- Screenshots, and other apps drawing on top, are blocked.
+
+What it can't protect: someone holding your unlocked phone, or your Kindle, which has no lock.
+Turn on **Hide message text until tapped** there if that matters. If either is lost, run
+`disconnectAll` in the Google script.
+
+Names inside a message ("tell Sam…") are not recognised, so Claude would see those. The rules know
+English, apart from login codes. Work profile messages are left alone.
+
+## Battery
+
+It never polls. Android wakes it when a notification arrives, most are dealt with in
+memory, and only an important change uses the network. Twice a day it says "still here".
+
+## Build
+
+`./gradlew :app:testDebugUnitTest :app:assembleRelease`. The APK is unsigned: sign it with a
+key of your own, and never commit that key.

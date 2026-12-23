@@ -225,6 +225,13 @@ local function safeName(name)
     return name
 end
 
+--- Where a saved article with this title goes. (Long titles: file names stop at 255 bytes.)
+function Drive.linkPath(title)
+    local chars = util.splitToChars(title)
+    while #table.concat(chars) > 200 do table.remove(chars) end
+    return Drive.targetDir() .. "/" .. safeName(table.concat(chars)) .. ".epub"
+end
+
 local function fileSize(path)
     return lfs.attributes(path, "size")
 end
@@ -696,7 +703,7 @@ local function wifiConnected()
     return ok and on and true or false
 end
 
-local function refreshLibrary()
+function Drive.refreshLibrary()
     local ok, FM = pcall(require, "apps/filemanager/filemanager")
     if ok and FM.instance and FM.instance.file_chooser then FM.instance.file_chooser:refreshPath() end
 end
@@ -736,7 +743,7 @@ function Drive.autoSync(why)
         Drive.finishSync(res)
         local added = res.added or {}
         if #added > 0 then
-            refreshLibrary()
+            Drive.refreshLibrary()
             local Notification = require("ui/widget/notification")
             local text = #added == 1 and ("New from Drive: " .. added[1]) or (#added .. " new books from Drive")
             Notification:notify(text, Notification.SOURCE_ALWAYS_SHOW)

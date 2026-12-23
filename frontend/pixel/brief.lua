@@ -10,22 +10,34 @@ Battery rules:
 
 Weather comes from Open-Meteo (free, no key; it gets the town's coordinates).
 
-The feed is optional: a private web address that returns this JSON
-    { "at": 1700000000, "waiting": 14,
-      "needs":  [ { "id": "x", "who": "Maya", "app": "Messages", "text": "...", "at": 1700000000 } ],
-      "events": [ { "title": "Dentist", "start": 1700000000, "end": 1700003600, "all_day": false } ] }
-Its address goes in koreader/dashboard_feed.txt.
+The feed is optional: a private script in your own Google account (pixel/relay/)
+that returns this JSON
+    { "at": 1700000000, "phone_at": 1700000000, "waiting": 14,
+      "needs":  [ { "id": "x", "at": 1700000000, "box": "..." } ],
+      "events": [ { "title": "Dentist", "start": 1700000000, "end": 1700003600, "all_day": false } ],
+      "read":   { "title": "...", "url": "https://...", "source": "Aeon" },
+      "list":   { "v": "version", "items": [["title", "https://...", "source"], ...] } }
+A box holds { "who", "app", "text" }, sealed on the phone; only this Kindle can
+open it (see pixel/secure.lua). Messages marked done here are sent back with the
+next request, as &done=id,id.
+
+koreader/dashboard_feed.txt has the script's address on the first line and the
+key to the boxes on the second. Pairing with the phone app writes it.
 ]]
 
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 local logger = require("logger")
+local Reads = require("pixel/reads")
+local Secure = require("pixel/secure")
 local util = require("util")
 
 local Brief = {
     WEATHER_GAP = 60 * 60,  -- seconds between forecasts
     FEED_GAP = 30,          -- presses closer together than this reuse the feed
     MAX_NEEDS = 5,          -- a short list, on purpose
+    KEEP = 24 * 3600,       -- a message is forgotten after a day, here too
+    PHONE_QUIET = 26 * 3600, -- the phone reports at least once a day; longer means it stopped
     ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
 }
 
@@ -33,6 +45,12 @@ local store
 local function cache()
     if not store then store = LuaSettings:open(DataStorage:getSettingsDir() .. "/pixel_brief.lua") end
     return store
+end
+
+-- LuaSettings keeps the version before as a backup, which would keep deleted messages too.
+local function save()
+    cache():flush()
+    os.remove(DataStorage:getSettingsDir() .. "/pixel_brief.lua.old")
 end
 Brief.cache = cache
 
@@ -52,7 +70,7 @@ function Brief.getPlace() return G_reader_settings:readSetting("pixel_dash_place
 function Brief.setPlace(place)
     G_reader_settings:saveSetting("pixel_dash_place", place)
     cache():delSetting("weather")
-    cache():flush()
+    save()
 end
 
 local FAHRENHEIT = { US = true, BS = true, BZ = true, KY = true, PW = true, LR = true, FM = true, MH = true }
@@ -64,6 +82,67 @@ function Brief.fahrenheit()
 end
 
 function Brief.feedFile() return DataStorage:getDataDir() .. "/dashboard_feed.txt" end
+
+--- Where to ask the phone for the feed, for the code on its screen: the code has
+-- the end of the phone's address, and the start is the same as ours. nil if it's no code.
+function Brief.pairUrl(code, own_ip)
+    local c = Secure.readCode(code)
+    local net = (own_ip or Brief.ownIp() or ""):match("^(%d+%.%d+)%.%d+%.%d+$")
+    if not c or not net then return nil end
+    return string.format("http://%s.%s:%d/pair", net, c.host, Secure.PORT), c.secret
+end
+
+--- Our address on the Wi-Fi. (Choosing a UDP peer sends nothing.)
+function Brief.ownIp()
+    local udp = require("socket").udp()
+    if not udp then return nil end
+    udp:setpeername("8.8.8.8", 53)
+    local ip = udp:getsockname()
+    udp:close()
+    return ip
+end
+
+--- The phone's answer, "salt.box" -> saves the feed. Returns true if the code opened it.
+function Brief.acceptPair(answer, secret)
+    local salt, box = (type(answer) == "string" and answer or ""):match("^(%x+)%.([%w%+/=]+)%s*$")
+    if not salt or #salt < 32 or #box > 4096 then return false end
+    local key = Secure.stretch(secret, salt)
+    local text = key and Secure.open(key, box, "quiet-pair-1|" .. salt)
+    local ok, d = pcall(require("rapidjson").decode, text or "")
+    return ok and type(d) == "table" and Brief.setFeed(d.url, d.key)
+end
+
+--- Save the feed. Only a web app of Google Apps Script is accepted.
+function Brief.setFeed(url, key)
+    if not (str(url):match("^https://script%.google%.com/macros/s/[%w%-_]+/exec%?key=%w+$")
+        and str(key):match("^%x+$") and #key == 64) then return false end
+    local f = io.open(Brief.feedFile(), "w")
+    if not f then return false end
+    f:write(url, "\n", key, "\n")
+    f:close()
+    Brief.feed_got = nil
+    for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
+    save()
+    return true
+end
+
+--- Forget the phone: the address, the key, and everything it sent.
+function Brief.forgetFeed()
+    os.remove(Brief.feedFile())
+    for _, k in ipairs{ "feed", "hidden", "done" } do cache():delSetting(k) end
+    save()
+end
+
+--- The key to the boxes, 32 bytes, or nil.
+function Brief.feedKey()
+    local f = io.open(Brief.feedFile(), "r")
+    if not f then return nil end
+    f:read("*l")
+    local hex = util.trim(f:read("*l") or "")
+    f:close()
+    if #hex ~= 64 or not hex:match("^%x+$") then return nil end
+    return (hex:gsub("%x%x", function(b) return string.char(tonumber(b, 16)) end))
+end
 
 function Brief.feedUrl()
     local f = io.open(Brief.feedFile(), "r")
@@ -217,10 +296,18 @@ end
 function Brief.parseFeed(json, now)
     local ok, d = pcall(require("rapidjson").decode, json)
     if not ok or type(d) ~= "table" or type(d.needs) ~= "table" then return nil end
-    local feed = { at = num(d.at) or now, waiting = math.max(0, num(d.waiting) or 0), needs = {}, events = {} }
+    local feed = { at = num(d.at) or now, phone_at = num(d.phone_at), waiting = math.max(0, num(d.waiting) or 0),
+        needs = {}, events = {}, locked = 0 }
+    local key = Brief.feedKey()
     for _, m in ipairs(d.needs) do
-        if type(m) == "table" and str(m.id) ~= "" and str(m.who) ~= "" then
-            table.insert(feed.needs, { id = m.id, who = m.who, app = str(m.app), text = str(m.text), at = num(m.at) or feed.at })
+        if type(m) == "table" and str(m.id):match("^[%w_%-]+$") and num(m.at) then
+            local text = Secure.open(key, m.box, string.format("quiet-1|%s|%d", m.id, m.at))
+            local ok2, t = pcall(require("rapidjson").decode, text or "")
+            if ok2 and type(t) == "table" and str(t.who) ~= "" then
+                table.insert(feed.needs, { id = m.id, who = t.who, app = str(t.app), text = str(t.text), at = m.at })
+            else
+                feed.locked = feed.locked + 1
+            end
         end
     end
     for _, e in ipairs(list(d.events)) do
@@ -229,7 +316,11 @@ function Brief.parseFeed(json, now)
         end
     end
     table.sort(feed.events, function(a, b) return a.start < b.start end)
-    return feed
+    local a = d.read
+    if type(a) == "table" and str(a.title) ~= "" and Reads.goodUrl(a.url) then
+        feed.read = { title = a.title, url = a.url, source = str(a.source) }
+    end
+    return feed, d.list
 end
 
 function Brief.hasFeed() return Brief.feedUrl() ~= nil and cache():readSetting("feed") ~= nil end
@@ -241,11 +332,26 @@ function Brief.needs(now)
     local out = {}
     for _, m in ipairs(feed and feed.needs or {}) do
         local until_t = hidden[m.id]
-        if not until_t or until_t <= now then table.insert(out, m) end
+        if now - m.at < Brief.KEEP and (not until_t or until_t <= now) then table.insert(out, m) end
     end
     local total = #out
     while #out > Brief.MAX_NEEDS do table.remove(out) end
-    return { list = out, total = total, waiting = feed and feed.waiting or 0, at = feed and feed.at or 0 }
+    return { list = out, total = total, waiting = feed and feed.waiting or 0,
+        at = feed and feed.at or 0, phone_at = feed and feed.phone_at,
+        locked = feed and feed.locked or 0 }
+end
+
+--- Today's article: from your reading list (then it has a count and a total), else the
+-- relay's. { title =, url =, source =, path = its book, if there is one } or nil
+function Brief.read(now)
+    local feed = cache():readSetting("feed")
+    if not feed then return nil end
+    local a = Reads.today(now) or feed.read
+    if a and not a.state then
+        local _, path = Reads.look(a)
+        a = { title = a.title, url = a.url, source = a.source, path = path }
+    end
+    return a
 end
 
 --- Events that haven't finished, soonest first.
@@ -265,7 +371,34 @@ function Brief.hide(id, until_t)
     end
     hidden[id] = until_t or now + 30 * 86400
     cache():saveSetting("hidden", hidden)
-    cache():flush()
+    if not until_t and id:match("^[%w_%-]+$") then -- tell the relay too, next time
+        local done = cache():readSetting("done") or {}
+        table.insert(done, id)
+        while #done > 20 do table.remove(done, 1) end
+        cache():saveSetting("done", done)
+    end
+    save()
+end
+
+-- The feed's address, plus what was marked done since the last answer.
+local function feedRequest(url)
+    local done = cache():readSetting("done") or {}
+    Brief.done_sent = { unpack(done) }
+    local more = {}
+    if #done > 0 then table.insert(more, "done=" .. table.concat(done, ",")) end
+    if Reads.version() then table.insert(more, "list=" .. Reads.version()) end
+    if #more == 0 then return url end
+    return url .. (url:find("?", 1, true) and "&" or "?") .. table.concat(more, "&")
+end
+
+local function forgetDone()
+    local sent, left = {}, {}
+    for _, id in ipairs(Brief.done_sent or {}) do sent[id] = true end
+    for _, id in ipairs(cache():readSetting("done") or {}) do
+        if not sent[id] then table.insert(left, id) end
+    end
+    cache():saveSetting("done", left)
+    Brief.done_sent = nil
 end
 
 --- "Remind me" is the next full hour that's at least 45 minutes away.
@@ -285,20 +418,14 @@ local function online()
     return ok and on and true or false
 end
 
---- Fetch several addresses in a background process.
--- urls: { name = url }. done(results): results[name] = body, or nil if it failed.
-function Brief.background(urls, done)
+--- Run work() in a background process. done(result) gets the table it returned, or {}.
+function Brief.run(work, timeout, done)
     local ffiutil = require("ffi/util")
     local UIManager = require("ui/uimanager")
     local json = require("rapidjson")
     local pid, fd = ffiutil.runInSubProcess(function(_, child_fd)
-        local Drive = require("pixel/drive")
-        local out = {}
-        for name, url in pairs(urls) do
-            local ok, code, body = pcall(Drive.fetch, url)
-            if ok and code == 200 then out[name] = body else out[name .. "_error"] = tostring(code) end
-        end
-        ffiutil.writeToFD(child_fd, json.encode(out), true)
+        local ok, out = pcall(work)
+        ffiutil.writeToFD(child_fd, json.encode(ok and out or { error = tostring(out) }), true)
     end, true)
     if not pid then return done({}) end
     local raw, started = "", os.time()
@@ -308,7 +435,7 @@ function Brief.background(urls, done)
             fd = nil
         end
         if not ffiutil.isSubProcessDone(pid) then
-            if os.time() - started > 90 then ffiutil.terminateSubProcess(pid) end
+            if os.time() - started > timeout then ffiutil.terminateSubProcess(pid) end
             return UIManager:scheduleIn(0.5, poll)
         end
         if fd then raw = raw .. (ffiutil.readAllFromFD(fd) or ""); fd = nil end
@@ -316,6 +443,38 @@ function Brief.background(urls, done)
         done(ok and type(res) == "table" and res or {})
     end
     UIManager:scheduleIn(0.5, poll)
+end
+
+--- Fetch several addresses in a background process.
+-- urls: { name = url }. done(results): results[name] = body, or nil if it failed.
+function Brief.background(urls, done)
+    Brief.run(function()
+        local Drive = require("pixel/drive")
+        local out = {}
+        for name, url in pairs(urls) do
+            local ok, code, body = pcall(name == "feed" and Secure.get or name == "pair" and Secure.getPair or Drive.fetch, url)
+            -- (a crash could quote the address, which holds the key)
+            if ok and code == 200 then out[name] = body
+            else out[name .. "_error"] = ok and tostring(code or body) or "failed" end
+        end
+        return out
+    end, 90, done)
+end
+
+--- Save an article as a book in the library. done(true or false).
+function Brief.saveRead(article, done)
+    local path = require("pixel/drive").linkPath(article.title)
+    Brief.run(function()
+        local ok, more = require("pixel/drive").saveArticle(article.url, path)
+        -- (a link to a PDF gets another name)
+        return { ok = ok == true, path = ok and more or path, error = not ok and tostring(more) or nil }
+    end, 180, function(res)
+        if res.ok then
+            Reads.saved(article.url, res.path)
+            require("pixel/defaultcover").rememberLink(res.path, article.url) -- its own process did, but not this one
+        else logger.warn("Pixel/Brief: article not saved:", res.error) end
+        done(res.ok == true)
+    end)
 end
 
 --- Addresses that are due, or nil when everything is fresh.
@@ -327,7 +486,7 @@ function Brief.due(now)
         urls.weather = Brief.weatherUrl(place)
     end
     local got = Brief.feed_got
-    if feed and not (got and now >= got and now - got < Brief.FEED_GAP) then urls.feed = feed end
+    if feed and not (got and now >= got and now - got < Brief.FEED_GAP) then urls.feed = feedRequest(feed) end
     return next(urls) and urls or nil
 end
 
@@ -336,9 +495,16 @@ function Brief.accept(res, now)
     local changed = false
     local w = res.weather and Brief.parseWeather(res.weather, now)
     if w then cache():saveSetting("weather", w); changed = true end
-    local f = res.feed and Brief.parseFeed(res.feed, now)
-    if f then cache():saveSetting("feed", f); Brief.feed_got = now; changed = true end
-    if changed then cache():flush() end
+    local f, reading_list
+    if res.feed then f, reading_list = Brief.parseFeed(res.feed, now) end
+    if f then
+        Reads.accept(reading_list)
+        cache():saveSetting("feed", f)
+        forgetDone()
+        Brief.feed_got = now
+        changed = true
+    elseif res.feed then logger.warn("Pixel/Brief: the feed's answer isn't one of ours; check its key") end
+    if changed then save() end
     for k, v in pairs(res) do
         if k:match("_error$") then logger.warn("Pixel/Brief:", k, v) end
     end
@@ -361,6 +527,7 @@ end
 function Brief.refresh(changed)
     local UIManager = require("ui/uimanager")
     on_change = changed
+    Brief.forgetOld()
     UIManager:unschedule(attempt)
     for _, s in ipairs(Brief.ATTEMPTS) do UIManager:scheduleIn(s, attempt) end
 end
@@ -368,6 +535,22 @@ end
 --- Going to sleep: nothing may be left running.
 function Brief.stop()
     require("ui/uimanager"):unschedule(attempt)
+    Brief.forgetOld()
+end
+
+--- Messages older than a day don't stay on disk either.
+function Brief.forgetOld()
+    local feed, now = cache():readSetting("feed"), os.time()
+    if not feed then return end
+    local left = {}
+    for _, m in ipairs(feed.needs) do
+        if now - m.at < Brief.KEEP then table.insert(left, m) end
+    end
+    if #left < #feed.needs then
+        feed.needs = left
+        cache():saveSetting("feed", feed)
+        save()
+    end
 end
 
 return Brief

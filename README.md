@@ -76,15 +76,16 @@ sentence of that book*.
   short flash at the end wipes away the specks it leaves, so the page is
   clean. Switch them off (popups/menus and page turns separately) in
   **Settings > Pixel theme > Halftone transitions**.
-- **Dashboard:** press power and, before your book, you get the time over a
-  halftone landscape that follows the real sky (sun position, moon phase, cloud,
-  rain, snow, fog, storms) with the next 12 hours of weather. **CONTINUE** goes
-  back to your page, **LIBRARY** to your books. Tap **SET MY TOWN** the first time.
-  It can also list messages and calendar events from a private web address in
-  `koreader/dashboard_feed.txt` (the format is at the top of
-  [`frontend/pixel/brief.lua`](frontend/pixel/brief.lua)).
-  The Kindle never wakes itself for this and never turns Wi-Fi on: it asks for
-  the forecast at most once an hour, only after you press power. Weather is from
+- **Dashboard:** press power and, before your book, you get only what needs you:
+  the few messages that matter, your next events and one article a day, which
+  **SAVE AS BOOK** adds to your library. The articles can come from a Google Doc of
+  your own; tap the title to see that list, with what's read and what isn't. On top is the time and a small strip of sky
+  that follows the real weather; tap it for the next 12 hours. **CONTINUE** goes
+  back to your page, **LIBRARY** to your books.
+  Messages come from a small Android app ([`pixel/phone`](pixel/phone/README.md)) through a
+  script in your own Google account ([`pixel/relay`](pixel/relay/README.md)). They are
+  encrypted on the phone, and only your Kindle has the key.
+  The Kindle never wakes itself for this and never turns Wi-Fi on. Weather is from
   [Open-Meteo](https://open-meteo.com). Settings > Pixel theme > Dashboard.
 - **Sleep screen:** the cover of the book as big halftone dots that fade into the page, with the title, chapter
   and a progress bar.
