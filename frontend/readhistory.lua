@@ -1,5 +1,6 @@
 local DataStorage = require("datastorage")
 local DocSettings = require("docsettings")
+local DriveLedger = require("pixel/driveledger")
 local datetime = require("datetime")
 local dump = require("dump")
 local ffiutil = require("ffi/util")
@@ -37,7 +38,7 @@ end
 
 function ReadHistory:getIndexByFile(item_file)
     for i, v in ipairs(self.hist) do
-        if item_file == v.file then
+        if DriveLedger.samePath(item_file, v.file) then
             return i
         end
     end
@@ -110,8 +111,15 @@ function ReadHistory:_read(force_read)
         local ok, data = pcall(dofile, history_file)
         if ok and data then
             self.hist = {}
+            -- A Kindle has two names for the same folder, so older histories can
+            -- list a book under both: keep the latest entry (they're sorted by time).
+            local seen = {}
             for _, v in ipairs(data) do
-                table.insert(self.hist, buildEntry(v.time, v.file))
+                local path = DriveLedger.canon(v.file)
+                if not seen[path] then
+                    seen[path] = true
+                    table.insert(self.hist, buildEntry(v.time, v.file))
+                end
             end
         end
         return true
@@ -163,7 +171,7 @@ function ReadHistory:getPreviousFile(current_file)
     end
     for _, v in ipairs(self.hist) do
         -- skip current document and deleted items kept in history
-        if v.file ~= current_file and v.select_enabled then
+        if v.select_enabled and not DriveLedger.samePath(v.file, current_file) then
             return v.file
         end
     end
