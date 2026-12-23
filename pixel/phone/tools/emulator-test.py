@@ -152,11 +152,6 @@ for _ in range(20):
 else:
     raise SystemExit(f"it didn't update: {words()}\n{adb('logcat', '-d', '-t', '300', 'PackageInstallerSession:*', 'PackageManager:*', 'AndroidRuntime:E', '*:S')}")
 print("ok: updated itself with one tap, to", version())
-time.sleep(10)
-live = adb("shell", "dumpsys", "notification").split("Live notification listeners")[-1][:600]
-if "app.quiet" not in live:
-    raise SystemExit("it doesn't get notifications any more: " + live)
-print("ok: still gets notifications after the update")
 adb("shell", "am", "start", "-W", "-n", "app.quiet/.MainActivity")
 time.sleep(8)
 if "is here" in words():
@@ -164,3 +159,7 @@ if "is here" in words():
 if "FATAL EXCEPTION" in adb("logcat", "-d", "AndroidRuntime:E", "*:S"):
     raise SystemExit("it crashed")
 print("ok: the new version runs")
+tap("Sorting", scroll=False)
+post("d", "Florist", "Your order is ready for pickup")
+expect("Florist")
+print("ok: still gets notifications after the update")
