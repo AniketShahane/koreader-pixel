@@ -25,6 +25,13 @@ BUILD="$ROOT/build/$PKG"
 rm -rf "$BUILD" && mkdir -p "$BUILD"
 tar -xJf "$TAR" -C "$BUILD"
 "$PIXEL_REPO/pixel/sync.sh" "$BUILD/koreader"
+# Stamp the build (time of the commit, in UTC) so the Kindle's Update menu can
+# tell builds apart, and list the packaged files so an update can remove the
+# ones a later build drops.
+TZ=UTC git -C "$PIXEL_REPO" log -1 --abbrev=7 --date=format-local:%Y%m%d%H%M \
+    --format=%cd-g%h > "$BUILD/koreader/pixel-build"
+(cd "$BUILD" && find koreader extensions -type f | LC_ALL=C sort > "$ROOT/build/package.index" \
+    && mv "$ROOT/build/package.index" koreader/ota/package.index)
 
 mkdir -p "$ROOT/dist"
 ZIP="$ROOT/dist/koreader-pixel-$PKG.zip"

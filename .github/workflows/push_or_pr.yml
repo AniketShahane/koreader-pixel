@@ -21,6 +21,8 @@ jobs:
   # FIXME: only on PRs?
   lint:
     name: Lint
+    # Pixel: upstream's full build matrix is only for upstream (see pixel-ota.yml).
+    if: github.repository == 'koreader/koreader'
     uses: $/.github/workflows/lint.yml
 
   build:
