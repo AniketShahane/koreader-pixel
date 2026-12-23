@@ -8,11 +8,10 @@ How it works
 * KOReader paints the new state into the screen buffer as usual. Just before
   it refreshes the e-ink, UIManager calls `beforeRefresh` (one line added to
   ui/uimanager.lua). We now have the old picture and the new picture.
-* We play 2-3 quick frames of dots over the changed area with the fast
-  black-and-white "a2" refresh, put the real new picture back, and let
-  KOReader's refresh run as a REAGL redraw, which cleans up the specks a2
-  leaves without a black flash (pixel/flash.lua; Settings > Pixel theme >
-  Screen flashes). See SEQUENCES for the frames of each kind.
+* We play 2-3 frames of dots over the changed area, drawn with the GL16
+  waveform so they leave no residue, put the real new picture back, and let
+  KOReader's refresh run as a REAGL redraw, without a flash
+  (pixel/flash.lua; Settings > Pixel theme > Screen flashes). See SEQUENCES for the frames of each kind.
 
 Settings > Pixel theme > Halftone transitions switches each group on or off.
 ]]
@@ -188,25 +187,40 @@ local SEQUENCES = {
     -- a popup closes: it breaks into dots over the page
     out = { { "old", "new", 6, 0.9 }, { "old", "new", 14, 0.4 } },
 }
+-- Smooth style (GL16 frames are slower than a2): fewer frames, and the last one is
+-- the real picture itself, so the dots resolve straight into the page.
+local SMOOTH_SEQUENCES = {
+    swap = { { "old", nil, 8, 0.75 }, { "new", nil, 7, 1 } },
+    ["in"] = { { "new", "old", 8, 0.8 } },
+    out = { { "old", "new", 9, 0.6 } },
+}
 
--- A short run of dot frames with the fast "a2" refresh (the slower "DU" one for
--- the soft style), then the real picture goes back into the buffer and the
--- repaint's own refresh redraws it cleanly (REAGL, see pixel/flash.lua).
+-- A short run of dot frames (GL16, or a2 for classic: see pixel/flash.lua), then the real picture goes back into the buffer and the
+-- repaint's own refresh cleans it up (see pixel/flash.lua).
 -- Each frame is drawn while the panel is still showing the one before, and we wait
 -- for each frame to finish, or the Kindle merges them and nothing shows.
-local function play(p, x, y, w, h, wf)
+local function play(p, x, y, w, h)
     local pics = { old = grab(p.snap, x, y, w, h), new = grab(Screen.bb, x, y, w, h) }
     local frames = { Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8), Blitbuffer.new(w, h, Blitbuffer.TYPE_BB8) }
     local seed = floor(time.to_ms(time.now())) % 9973
     local ok, err = pcall(function()
-        for i, f in ipairs(SEQUENCES[p.kind] or SEQUENCES.swap) do
+        local Flash = require("pixel/flash")
+        local smooth = Flash.mode() ~= "classic"
+        local seqs = smooth and SMOOTH_SEQUENCES or SEQUENCES
+        for i, f in ipairs(seqs[p.kind] or seqs.swap) do
             local frame = frames[(i - 1) % 2 + 1]
             drawDots(frame, pics[f[1]], pics.old, pics.new, f[2] and pics[f[2]], cells(f[3]), f[4], seed)
             Screen:refreshWaitForLast()
             Screen.bb:blitFrom(frame, x, y, 0, 0, w, h)
-            if wf == "du" then Screen:refreshFast(x, y, w, h) else Screen:refreshA2(x, y, w, h) end
+            Flash.dotFrame(x, y, w, h)
         end
         Screen:refreshWaitForLast()
+        if smooth then
+            -- The last frame: the page itself, drawn the same way. Flash.finish then
+            -- drops the repaint's own refresh, which has nothing left to do.
+            Screen.bb:blitFrom(pics.new, x, y, 0, 0, w, h)
+            Flash.dotFrame(x, y, w, h)
+        end
     end)
     -- Whatever happened, the buffer ends up holding the real new picture.
     Screen.bb:blitFrom(pics.new, x, y, 0, 0, w, h)
@@ -242,10 +256,10 @@ function Transition.beforeRefresh(refresh_stack)
         -- Skip tiny changes (a clock, a highlight): only real screen changes get dots.
         if w > 0 and h > 0 and w * h >= sw * sh * 0.03 then
             Transition.playing = true
-            local ok, err = pcall(play, p, x0, y0, w, h, require("pixel/flash").dotWaveform())
+            local ok, err = pcall(play, p, x0, y0, w, h)
             Transition.playing = false
             if not ok then logger.warn("Pixel transition failed:", err) end
-            played = true
+            played = ok -- on a failure, let the normal refresh draw the page
         end
     end
     p.snap:free()

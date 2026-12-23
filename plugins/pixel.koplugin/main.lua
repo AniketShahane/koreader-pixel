@@ -446,14 +446,11 @@ function Pixel:addToMainMenu(menu_items)
     end
 
     local flash_styles = {
-        { id = "none", short = _("never"), text = _("Never flash (default)"),
-          help = _("The halftone dots play, then the page is redrawn with the Kindle's ghost-free REAGL mode instead of a black flash. Nothing in KOReader flashes any more: not page turns, menus, opening books, the sleep screen or waking up. The full refresh gesture still flashes, if you ever want to clear the screen by hand.") },
-        { id = "sleep", short = _("only at sleep"), text = _("Only when going to sleep"),
-          help = _("Like Never, but the screen does one flash while the sleep screen is drawn, so any faint traces are gone by the time you wake it.") },
-        { id = "soft", short = _("never, softer dots"), text = _("Never, with softer dots"),
-          help = _("Like Never, but the dots are drawn with a slightly slower mode that leaves almost no specks. The animation is a little slower and greyer.") },
-        { id = "classic", short = _("classic"), text = _("Classic (KOReader's flashes)"),
-          help = _("How it was before: a black flash after every halftone animation, and KOReader's usual flashes (every few pages, opening books, popups).") },
+        { id = "smooth", short = _("never"), text = _("Never flash (default)"),
+          help = _("The halftone dots are drawn with the Kindle's smooth grey mode, which leaves no traces, and nothing in KOReader flashes. If you see old traces from earlier builds, do the full refresh gesture once.") },
+        { id = "classic", short = _("classic"), text = _("Classic black flashes"),
+          help = _("KOReader's normal flashes, with the faster black-and-white dots."),
+        },
     }
     local flash_items = {}
     for _i, st in ipairs(flash_styles) do
@@ -462,7 +459,7 @@ function Pixel:addToMainMenu(menu_items)
             help_text = st.help,
             radio = true,
             checked_func = function() return require("pixel/flash").mode() == st.id end,
-            callback = function() G_reader_settings:saveSetting("pixel_flash_mode", st.id) end,
+            callback = function() G_reader_settings:saveSetting("pixel_flash_style", st.id) end,
         })
     end
 
