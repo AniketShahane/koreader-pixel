@@ -1,8 +1,9 @@
 --[[--
-One line on the locked screen: how much is new, how much needs you, how many events
-are left today, and when that was checked. Numbers only, since anyone can see it.
+One line on the locked screen: how much is new, how much needs you, how many events are
+left today and when the next one starts, the Kindle's battery, and when the messages were
+checked. Numbers only, since anyone can see it.
 
-    [2 NEW]  3 NEED YOU  1 EVENT                      AT 9:42
+    [2 NEW]  (bell) 3  (calendar) 2, NEXT 11:00      (battery) 81%  AT 9:42
 
 * When you lock the Kindle it asks the relay once: Wi-Fi stays up for about a minute.
 * If you choose so, it also wakes itself every hour or so in the daytime, asks, redraws
@@ -53,31 +54,41 @@ function Glance.gaveUp() return (G_reader_settings:readSetting("pixel_glance_fai
 -- The words
 ---------------------------------------------------------------------------
 
---- { new = "2 NEW" or nil, rest = "3 NEED YOU  1 EVENT", at = "AT 9:42" }
+--- { new = "2 NEW" or nil, needs = 3, events = 1, next = "11:00" or nil, at = "AT 9:42" }, and
+-- instead of the numbers note = "ALL QUIET" when there's nothing to count.
 function Glance.words(now)
-    local needs = Brief.needs(now)
-    local new, events = Brief.unseen(now), Brief.eventsToday(now)
-    local rest = {}
-    if needs.total > 0 then table.insert(rest, needs.total .. (needs.total == 1 and " NEEDS YOU" or " NEED YOU")) end
-    if events > 0 then table.insert(rest, events .. (events == 1 and " EVENT" or " EVENTS")) end
-    if needs.phone_at and now - needs.phone_at > Brief.PHONE_QUIET then rest = { "NO NEWS FROM YOUR PHONE" }
-    elseif #rest == 0 then rest = { "ALL QUIET" } end
+    local needs, Dashboard = Brief.needs(now), require("pixel/dashboard")
+    local new, w = Brief.unseen(now), { needs = needs.total, events = Brief.eventsToday(now) }
+    -- A time, not "in 1 h": it stays true while the Kindle sleeps
+    for _, e in ipairs(Brief.events(now, 99)) do
+        if not e.all_day and e.start > now then
+            if os.date("%Y%j", e.start) == os.date("%Y%j", now) then w.next = Dashboard.clock(e.start) end
+            break
+        end
+    end
+    if needs.phone_at and now - needs.phone_at > Brief.PHONE_QUIET then w.note = "NO NEWS FROM YOUR PHONE"
+    elseif w.needs == 0 and w.events == 0 then w.note = "ALL QUIET" end
     local at = needs.at
-    local clock = require("pixel/dashboard").clock(at)
+    local clock = Dashboard.clock(at)
     if os.date("%Y%j", at) ~= os.date("%Y%j", now) then clock = os.date("%a", at):upper() .. " " .. clock end
-    return { new = new > 0 and new .. " NEW" or nil, rest = table.concat(rest, "  "), at = "AT " .. clock }
+    w.new = new > 0 and new .. " NEW" or nil
+    w.at = "AT " .. clock
+    return w
 end
+
+--- The Kindle's battery in percent, or nil.
+function Glance.battery()
+    local ok, level = pcall(function() return Device.powerd:getCapacityHW() end)
+    level = ok and tonumber(level) or nil
+    return level and level >= 0 and level <= 100 and level or nil
+end
+local battery = Glance.battery
 
 ---------------------------------------------------------------------------
 -- The log
 ---------------------------------------------------------------------------
 
 function Glance.logFile() return DataStorage:getDataDir() .. "/pixel_glance.log" end
-
-local function battery()
-    local ok, level = pcall(function() return Device.powerd:getCapacityHW() end)
-    return ok and tonumber(level) or nil
-end
 
 local function log(...)
     local line = string.format("%s  %s%%  %s", os.date("%Y-%m-%d %H:%M:%S"), battery() or "?", table.concat({ ... }, " "))
@@ -202,7 +213,7 @@ local function redraw(all)
     UIManager:setDirty(widget, "ui", line)
 end
 
-local function numbers(w) return (w.new or "") .. "|" .. w.rest end
+local function numbers(w) return table.concat({ w.new or "", w.note or "", w.needs, w.events }, "|") end
 
 local function cancelAlarm()
     local mgr = Device.wakeup_mgr
@@ -271,12 +282,19 @@ function Glance.lockCheck()
     end)
 end
 
+--- The cable went in or out while locked: the battery level on the screen is old.
+function Glance.onCable()
+    UIManager:unschedule(redraw)
+    UIManager:scheduleIn(1, redraw)
+end
+
 --- You pressed power.
 function Glance.onUnlock()
     if asleep and Glance.enabled() then log("opened") end
     asleep = false
     Glance.region = nil
     UIManager:unschedule(Glance.lockCheck)
+    UIManager:unschedule(redraw)
     cancelAlarm()
 end
 

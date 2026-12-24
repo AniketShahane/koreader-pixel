@@ -4,14 +4,14 @@ The Pixel sleep screen ("Fade to paper").
 The cover of the book you're reading fills the screen as big halftone dots
 that shrink and fade into blank paper near the bottom. Below, small:
 
-    CH 01 · LOOMINGS
+    CH 01 · LOOMINGS       12 MIN LEFT
     MOBY DICK                      38%
     HERMAN MELVILLE
     ███████░░░░░░░░░░░░░░░░░░░░░░
-    [2 NEW]  3 NEED YOU  1 EVENT              AT 9:42
+    [2 NEW] (bell) 3 (calendar) 2, NEXT 11:00  (battery) 81%  AT 9:42
 
-The last line is there once the phone is connected (see pixel/glance.lua); until
-then it says PRESS POWER.
+The numbers in the last line are there once the phone is connected (see
+pixel/glance.lua); until then it has the battery and PRESS POWER.
 
 Shows the book you're reading (or last read). Without a cover, the pixel
 whale from the mock-up stands in.
@@ -21,6 +21,7 @@ local Blitbuffer = require("ffi/blitbuffer")
 local BookList = require("ui/widget/booklist")
 local Font = require("ui/font")
 local Geom = require("ui/geometry")
+local Glyphs = require("pixel/glyphs")
 local Paint = require("pixel/paint")
 local RenderImage = require("ui/renderimage")
 local TextWidget = require("ui/widget/textwidget")
@@ -91,6 +92,8 @@ function SleepScreen:gather()
         percent = total > 0 and page / total or 0
         local Chrome = require("pixel/reader")
         local label = Chrome.chapterLabel(ui, page)
+        local ok, at, _, _, _, minutes = pcall(Chrome.footerData, ui)
+        self.minutes = ok and at and tonumber(minutes) or nil -- left in this chapter
         local title = ui.toc and ui.toc:getTocTitleByPage(page) or ""
         -- "CHAPTER 1. Loomings." -> "LOOMINGS"
         title = title:gsub("^%s*[Cc][Hh][Aa][Pp][Tt][Ee][Rr]%s+[%dIVXLCDM]+[%.:]?%s*", "")
@@ -195,30 +198,73 @@ function SleepScreen:paintTo(bb, x, y)
     local glance = Glance.enabled() and Glance.words(os.time())
     local prompt = text(glance and glance.at or "PRESS POWER", face(Theme.fonts.vt, P(15)), muted)
     local ps = prompt:getSize()
-    local py = y + H - P(22) - ps.h
-    table.insert(draw, { prompt, x + W - side - ps.w, py })
-    local pill
-    if glance then
-        local big = face(Theme.fonts.vt, P(20))
-        local at = x + side
-        local function add(str, color, dx)
-            local t = text(str, big, color, W - side - ps.w - P(10) - (at + dx - x))
-            local s = t:getSize()
-            table.insert(draw, { t, at + dx, py + ps.h - s.h + P(2) })
-            return s
-        end
-        if glance.new then
-            local s = add(glance.new, Theme.paper, P(7))
-            pill = { at, py + ps.h - s.h + P(1), s.w + P(14), s.h + P(2) }
-            at = at + pill[3] + P(9)
-        end
-        local s = add(glance.rest, Theme.ink, 0)
-        py = py + ps.h - s.h - P(3) -- the same with and without the box, so nothing above it moves
-        Glance.region = Geom:new{ x = x, y = py, w = W, h = y + H - py }
+    local big = face(Theme.fonts.vt, P(18))
+    local probe = text("0", big)
+    local lh = probe:getSize().h -- the row's height, the same whatever is in it
+    probe:free()
+    local py = y + H - P(20) - lh
+    local cell = math.max(1, math.floor(f * 1.1 + 0.5))
+    local left, right = x + side, x + W - side - ps.w
+    table.insert(draw, { prompt, right, py + lh - ps.h - P(1) })
+    local icons = {}
+
+    -- On the right: the battery, as a picture that is as full as it is
+    local level = Glance.battery()
+    if level then
+        local t = text(level .. "%", big)
+        right = right - P(12) - t:getSize().w
+        table.insert(draw, { t, right, py })
+        local bw, bh, line = 18 * cell, 10 * cell, cell
+        right = right - P(5) - bw - cell
+        local bx, by = right, py + math.floor((lh - bh) / 2)
+        table.insert(icons, function()
+            Paint.notchedBorder(bb, bx, by, bw, bh, line, Theme.ink)
+            bb:paintRect(bx + bw, by + 3 * cell, cell, 4 * cell, Theme.ink)
+            local room = bw - 4 * cell
+            local full = math.max(level > 0 and cell or 0, math.floor(room * level / 100 + 0.5))
+            if full > 0 then bb:paintRect(bx + 2 * cell, by + 2 * cell, full, bh - 4 * cell, Theme.ink) end
+        end)
     end
 
+    -- On the left: what's new, what needs you, what's on today
+    if glance then
+        local function add(str, color, dx)
+            local t = text(str, big, color, math.max(P(8), right - P(8) - left - (dx or 0)))
+            table.insert(draw, { t, left + (dx or 0), py })
+            left = left + (dx or 0) + t:getSize().w
+        end
+        local function icon(name)
+            local w, h = Glyphs.size(name)
+            local ix, iy = left, py + math.floor((lh - h * cell) / 2)
+            table.insert(icons, function() Glyphs.paint(bb, name, ix, iy, cell, Theme.ink) end)
+            left = left + w * cell + P(5)
+        end
+        if glance.new then
+            local px = left
+            add(glance.new, Theme.paper, P(6))
+            left = left + P(6)
+            local pw = left - px
+            table.insert(icons, function() Paint.notchedFill(bb, px, py, pw, lh, Theme.ink, P(2)) end)
+            left = left + P(10)
+        end
+        if glance.note then
+            add(glance.note)
+        else
+            if glance.needs > 0 then
+                icon("bell")
+                add(tostring(glance.needs))
+                left = left + P(12)
+            end
+            if glance.events > 0 then
+                icon("calendar")
+                add(glance.events .. (glance.next and ", NEXT " .. glance.next or ""))
+            end
+        end
+    end
+    Glance.region = Geom:new{ x = x, y = py - P(2), w = W, h = y + H - py + P(2) }
+
     local bar_h = P(5)
-    local bar_y = py - P(6) - bar_h
+    local bar_y = py - P(8) - bar_h
 
     local cursor = bar_y - P(8)
     if self.authors and self.authors ~= "" then
@@ -250,10 +296,14 @@ function SleepScreen:paintTo(bb, x, y)
     table.insert(draw, { pct, x + W - side - pcs.w, base - pct:getBaseline() })
     local top = title_y + math.floor(ts.h * 0.15)
     if self.chapter and self.chapter ~= "" then
-        local c = text(self.chapter, face(Theme.fonts.vt, P(15)), muted, inner)
+        local room = inner
+        local left_t = self.minutes and text(self.minutes .. " MIN LEFT", face(Theme.fonts.vt, P(15)), muted)
+        if left_t then room = inner - left_t:getSize().w - P(12) end
+        local c = text(self.chapter, face(Theme.fonts.vt, P(15)), muted, room)
         local cs = c:getSize()
         local cy = top - P(4) - cs.h
         table.insert(draw, { c, x + side, cy })
+        if left_t then table.insert(draw, { left_t, x + W - side - left_t:getSize().w, cy }) end
         top = cy
     end
     top = top - P(10)
@@ -286,7 +336,7 @@ function SleepScreen:paintTo(bb, x, y)
     local fill = math.floor(inner * self.percent + 0.5)
     if self.percent > 0 and fill < P(2) then fill = P(2) end
     if fill > 0 then bb:paintRect(x + side, bar_y, fill, bar_h, Theme.ink) end
-    if pill then Paint.notchedFill(bb, pill[1], pill[2], pill[3], pill[4], Theme.ink, P(2)) end
+    for _, paint in ipairs(icons) do paint() end
     for _, it in ipairs(draw) do
         it[1]:paintTo(bb, it[2], it[3])
         it[1]:free()

@@ -265,6 +265,9 @@ function Pixel:onResume()
     require("pixel/drive").onResume()
 end
 
+function Pixel:onCharging() require("pixel/glance").onCable() end
+function Pixel:onNotCharging() require("pixel/glance").onCable() end
+
 function Pixel:onSuspend()
     require("pixel/drive").onSuspend()
     require("pixel/brief").stop()
@@ -710,7 +713,7 @@ function Pixel:addToMainMenu(menu_items)
                     },
                     {
                         text = _("Counts on the locked screen"),
-                        help_text = _("One line under the book cover: how many messages are new, how many need you, and how many events are left today. Only numbers, because anyone can see that screen. Wi-Fi is asked once, right after you lock the Kindle."),
+                        help_text = _("One line under the book cover: how many messages are new, how many need you, how many events are left today and when the next one starts. Only numbers, because anyone can see that screen. Wi-Fi is asked once, right after you lock the Kindle."),
                         checked_func = on("pixel_glance"),
                         callback = toggle("pixel_glance"),
                     },
