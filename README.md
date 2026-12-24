@@ -88,8 +88,8 @@ sentence of that book*.
   The Kindle goes online for this only when Wi-Fi is already on. Weather is from
   [Open-Meteo](https://open-meteo.com). Settings > Pixel theme > Dashboard.
 - **Sleep screen:** the cover of the book as big halftone dots that fade into the page, with the title, chapter
-  and a progress bar. With the phone app connected, one line of numbers says how many messages
-  are new, how many need you and how many events are left today, as of when you locked it. It can also
+  and a progress bar, the time left in the chapter and the Kindle's battery. With the phone app connected, small icons
+  count what's new, what needs you and the events left today, with the time of the next one, as of when you locked it. It can also
   check every 30 minutes, hour or 3 hours while locked, which costs battery and is off until you choose it.
 - **Everything else:** pixel fonts, notched corners, pixel icons and capital
   letters on buttons across KOReader's menus and dialogs.
