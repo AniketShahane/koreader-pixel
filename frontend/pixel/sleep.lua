@@ -196,6 +196,7 @@ function SleepScreen:paintTo(bb, x, y)
 
     local Glance = require("pixel/glance")
     local glance = Glance.enabled() and Glance.words(os.time())
+    Glance.shown = glance and glance.at
     local prompt = text(glance and glance.at or "PRESS POWER", face(Theme.fonts.vt, P(15)), muted)
     local ps = prompt:getSize()
     local big = face(Theme.fonts.vt, P(18))
