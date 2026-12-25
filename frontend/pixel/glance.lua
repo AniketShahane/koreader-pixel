@@ -24,6 +24,7 @@ koreader/pixel_glance.log keeps what happened and the battery level, never a mes
 local Brief = require("pixel/brief")
 local DataStorage = require("datastorage")
 local Device = require("device")
+local Measure = require("pixel/measure")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
@@ -106,7 +107,9 @@ end
 function Glance.logFile() return DataStorage:getDataDir() .. "/pixel_glance.log" end
 
 local function log(...)
-    local line = string.format("%s  %s%%  %s", os.date("%Y-%m-%d %H:%M:%S"), battery() or "?", table.concat({ ... }, " "))
+    local _, left = Measure.battery()
+    local line = string.format("%s  %s%%%s  %s", os.date("%Y-%m-%d %H:%M:%S"), battery() or "?",
+        left and string.format(" %.0f mAh", left) or "", table.concat({ ... }, " "))
     logger.info("Pixel glance:", line)
     local lines, f = {}, io.open(Glance.logFile(), "r")
     if f then
@@ -184,7 +187,7 @@ end
 
 --- Get online while locked. Returns how ("itself", "helped") or nil, the steps, and how to undo it.
 function Glance.connect()
-    local steps, gave_up = {}, Glance.gaveUp()
+    local steps, gave_up = {}, Glance.gaveUp() and not Measure.gap()
     local function online() return joined() and hasAddress() end
     local s = waitFor(online, Glance.OWN)
     if s then return "itself", "Wi-Fi by itself after " .. s .. " s" end
@@ -258,6 +261,7 @@ end
 
 --- Seconds until the next check, or nil. Mornings start at FROM.
 function Glance.nextCheck(now, first)
+    if Measure.gap() then return Measure.gap() end
     local every = Glance.every() * 60
     if every <= 0 then return nil end
     -- A Kindle that has slept for an hour goes into a deeper sleep that takes longer to
@@ -273,9 +277,10 @@ end
 
 local function arm(first)
     cancelAlarm()
+    if Measure.holding() then return end
     if not (asleep and Glance.enabled() and Glance.canWakeItself()) or stopped then return end
     local plugged = Glance.plugged()
-    if Glance.gaveUp() and not plugged then return end
+    if Glance.gaveUp() and not plugged and not Measure.gap() then return end
     local s = Glance.nextCheck(os.time(), first)
     if not s then return end
     local level = battery()
@@ -284,12 +289,15 @@ local function arm(first)
     Device.wakeup_mgr:addTask(s, timedCheck)
 end
 
+Glance.arm = arm
+
 function timedCheck()
     if not asleep or not Glance.enabled() then return end
-    if Brief.busy then return arm() end
+    if Brief.busy then return UIManager:scheduleIn(5, arm) end -- (not now: the alarm that rang is still in the list)
     local before = Glance.words(os.time())
     Glance.working = os.time()
     Glance.staying = Glance.plugged()
+    local started = os.time()
     Brief.fetchFeed(Glance.connect, function(res, ok)
         Glance.working = nil
         local connected = ok or res.how ~= nil -- ("off": turned off by hand, nothing is wrong)
@@ -311,8 +319,12 @@ function timedCheck()
             log(Glance.staying and "on the charger:" or "timed:", res.steps or "no answer", ok and ", fetched" or ", nothing fetched", changed and ", changed" or "")
         end
         if not asleep then return end
+        if Measure.gap() then
+            Measure.checked(res.steps or "no answer", os.time() - started)
+            if stopped then Measure.stop("no Wi-Fi while locked") end
+        end
         if changed or w.at ~= Glance.shown or not Glance.staying then redraw(not Glance.staying) end
-        if connected then arm() end
+        if not stopped then arm() end
     end)
 end
 
@@ -323,6 +335,7 @@ function Glance.onLock()
     Glance.install()
     if not Glance.enabled() then return end
     log("locked")
+    Measure.onLock(Glance.plugged())
     arm(true)
     UIManager:scheduleIn(1.5, Glance.lockCheck)
 end
@@ -341,7 +354,9 @@ function Glance.onCable(plugged)
     UIManager:unschedule(redraw)
     UIManager:scheduleIn(1, redraw)
     if not asleep then return end
-    if plugged then stopped = false
+    if plugged then
+        stopped = false
+        Measure.stop("plugged in")
     else
         live_at = nil
         leaveWifi()
@@ -352,6 +367,7 @@ end
 --- You pressed power.
 function Glance.onUnlock()
     if asleep and Glance.enabled() then log("opened") end
+    if asleep then Measure.stop("opened") end
     asleep, by_hand, live_at = false, false, nil
     Glance.region = nil
     UIManager:unschedule(Glance.lockCheck)
@@ -366,7 +382,7 @@ function Glance.install()
     Glance.installed = true
     local orig = powerd.readyToSuspend
     function powerd:readyToSuspend(...)
-        if Glance.working and os.time() - Glance.working < 90 and self.lipc_handle then
+        if (Measure.holding() or Glance.working and os.time() - Glance.working < 90) and self.lipc_handle then
             self.lipc_handle:set_int_property("com.lab126.powerd", "deferSuspend", 10)
         end
         return orig(self, ...)

@@ -748,6 +748,27 @@ function Pixel:addToMainMenu(menu_items)
                                     })
                                 end,
                             })
+                            table.insert(items, {
+                                text = _("Measure live updates"),
+                                help_text = _("Finds out what live updates would cost on this Kindle. It only reads."),
+                                callback = function()
+                                    require("pixel/measure").ask()
+                                    UIManager:show(require("ui/widget/infomessage"):new{
+                                        text = _("Ready.\n\n1. Unplug the Kindle and keep Wi-Fi on.\n2. Lock it with the power button.\n3. Leave it alone for 30 minutes.\n\nThen open \"Measurement\" here and take a photo."),
+                                    })
+                                end,
+                            })
+                            table.insert(items, {
+                                text = _("Measurement"),
+                                keep_menu_open = true,
+                                callback = function()
+                                    local s = require("pixel/measure").results()
+                                    UIManager:show(require("ui/widget/textviewer"):new{
+                                        title = _("Measurement"),
+                                        text = s ~= "" and s or _("Nothing yet."),
+                                    })
+                                end,
+                            })
                             return items
                         end,
                     },
