@@ -26,6 +26,7 @@ local DataStorage = require("datastorage")
 local Device = require("device")
 local Measure = require("pixel/measure")
 local UIManager = require("ui/uimanager")
+local WakeTest = require("pixel/waketest")
 local logger = require("logger")
 
 local Glance = {
@@ -277,7 +278,7 @@ end
 
 local function arm(first)
     cancelAlarm()
-    if Measure.holding() then return end
+    if Measure.holding() or WakeTest.running() then return end
     if not (asleep and Glance.enabled() and Glance.canWakeItself()) or stopped then return end
     local plugged = Glance.plugged()
     if Glance.gaveUp() and not plugged and not Measure.gap() then return end
@@ -335,7 +336,7 @@ function Glance.onLock()
     Glance.install()
     if not Glance.enabled() then return end
     log("locked")
-    Measure.onLock(Glance.plugged())
+    if not WakeTest.onLock(Glance.plugged()) then Measure.onLock(Glance.plugged()) end
     arm(true)
     UIManager:scheduleIn(1.5, Glance.lockCheck)
 end
@@ -357,6 +358,7 @@ function Glance.onCable(plugged)
     if plugged then
         stopped = false
         Measure.stop("plugged in")
+        WakeTest.stop("plugged in")
     else
         live_at = nil
         leaveWifi()
@@ -367,7 +369,10 @@ end
 --- You pressed power.
 function Glance.onUnlock()
     if asleep and Glance.enabled() then log("opened") end
-    if asleep then Measure.stop("opened") end
+    if asleep then
+        Measure.stop("opened")
+        WakeTest.stop("opened")
+    end
     asleep, by_hand, live_at = false, false, nil
     Glance.region = nil
     UIManager:unschedule(Glance.lockCheck)
@@ -382,8 +387,8 @@ function Glance.install()
     Glance.installed = true
     local orig = powerd.readyToSuspend
     function powerd:readyToSuspend(...)
-        if (Measure.holding() or Glance.working and os.time() - Glance.working < 90) and self.lipc_handle then
-            self.lipc_handle:set_int_property("com.lab126.powerd", "deferSuspend", 10)
+        if (Measure.holding() or WakeTest.holding() or Glance.working and os.time() - Glance.working < 90) and self.lipc_handle then
+            self.lipc_handle:set_int_property("com.lab126.powerd", "deferSuspend", WakeTest.holding() and 120 or 10)
         end
         return orig(self, ...)
     end
