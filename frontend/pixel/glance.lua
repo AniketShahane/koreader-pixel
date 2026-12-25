@@ -6,15 +6,17 @@ checked. Numbers only, since anyone can see it.
     [2 NEW]  (bell) 3  (calendar) 2, NEXT 11:00      (battery) 81%  AT 9:42
 
 * When you lock the Kindle it asks the relay once: Wi-Fi stays up for about a minute.
-* If you choose so, it also wakes itself every hour or so in the daytime, asks, redraws
-  only this line without a flash, and sleeps on. The page doesn't open. While charging a
-  Kindle never really sleeps, so there these checks don't happen.
+* Asleep it can't be reached: its Wi-Fi is off. So in the daytime it wakes itself 5 minutes
+  after locking and then every half hour (or what you chose), asks, redraws only this line
+  without a flash, and sleeps on. The page doesn't open.
+* On the charger a Kindle stays awake. There it asks every minute and stays on Wi-Fi, and
+  the line says LIVE instead of a time.
 
 Wi-Fi is the hard part of the second one. While a Kindle is locked its own Wi-Fi
 service may refuse to connect. So this waits for it first, and then asks the layer below
 (wpa_supplicant) once. It is careful, because failed tries can make the Kindle forget a
 Wi-Fi password: after one failure it leaves Wi-Fi alone until you lock the Kindle again,
-and after three failures in a row the timed check turns itself off.
+and after three failures in a row it tries only once a day.
 
 koreader/pixel_glance.log keeps what happened and the battery level, never a message.
 ]]
@@ -22,11 +24,14 @@ koreader/pixel_glance.log keeps what happened and the battery level, never a mes
 local Brief = require("pixel/brief")
 local DataStorage = require("datastorage")
 local Device = require("device")
+local Measure = require("pixel/measure")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
 local Glance = {
     CHOICES = { 0, 30, 60, 180 }, -- minutes between checks; 0 = only when locking
+    USUAL = 30,                   -- until you choose
+    FIRST = 300, LIVE = 60,       -- seconds: the first check after locking, and on the charger
     FROM = 7, TO = 23,            -- hours in which the Kindle may wake itself
     LOW = 20,                     -- below this battery level it doesn't
     MAX_FAILS = 3,
@@ -37,18 +42,23 @@ local Glance = {
 function Glance.enabled() return G_reader_settings:nilOrTrue("pixel_glance") and Brief.hasFeed() end
 
 --- Minutes between checks while locked, 0 for none.
-function Glance.every() return G_reader_settings:readSetting("pixel_glance_every") or 0 end
+function Glance.every() return G_reader_settings:readSetting("pixel_glance_every") or Glance.USUAL end
 
 function Glance.setEvery(minutes)
     G_reader_settings:saveSetting("pixel_glance_every", minutes)
     G_reader_settings:delSetting("pixel_glance_fails")
+    G_reader_settings:delSetting("pixel_glance_failed_at")
 end
 
 --- Only a Kindle whose own lock screen is off can wake itself for us.
 function Glance.canWakeItself() return Device.wakeup_mgr ~= nil and Device.powerd.getPowerdState ~= nil end
 
---- The timed check gave up by itself.
-function Glance.gaveUp() return (G_reader_settings:readSetting("pixel_glance_fails") or 0) >= Glance.MAX_FAILS end
+--- The timed check gave up by itself. A day later it tries once more: perhaps the Kindle was
+-- only away from home.
+function Glance.gaveUp()
+    return (G_reader_settings:readSetting("pixel_glance_fails") or 0) >= Glance.MAX_FAILS
+        and os.time() - (G_reader_settings:readSetting("pixel_glance_failed_at") or 0) < 24 * 3600
+end
 
 ---------------------------------------------------------------------------
 -- The words
@@ -72,7 +82,7 @@ function Glance.words(now)
     local clock = Dashboard.clock(at)
     if os.date("%Y%j", at) ~= os.date("%Y%j", now) then clock = os.date("%a", at):upper() .. " " .. clock end
     w.new = new > 0 and new .. " NEW" or nil
-    w.at = "AT " .. clock
+    w.at = Glance.isLive(now) and "LIVE" or "AT " .. clock
     return w
 end
 
@@ -84,6 +94,12 @@ function Glance.battery()
 end
 local battery = Glance.battery
 
+--- Is it on a charger, full or not? Then it stays awake while locked.
+function Glance.plugged()
+    local ok, on = pcall(function() return Device.powerd:isChargingHW() or Device.powerd:isChargedHW() end)
+    return ok and on or false
+end
+
 ---------------------------------------------------------------------------
 -- The log
 ---------------------------------------------------------------------------
@@ -91,7 +107,9 @@ local battery = Glance.battery
 function Glance.logFile() return DataStorage:getDataDir() .. "/pixel_glance.log" end
 
 local function log(...)
-    local line = string.format("%s  %s%%  %s", os.date("%Y-%m-%d %H:%M:%S"), battery() or "?", table.concat({ ... }, " "))
+    local _, left = Measure.battery()
+    local line = string.format("%s  %s%%%s  %s", os.date("%Y-%m-%d %H:%M:%S"), battery() or "?",
+        left and string.format(" %.0f mAh", left) or "", table.concat({ ... }, " "))
     logger.info("Pixel glance:", line)
     local lines, f = {}, io.open(Glance.logFile(), "r")
     if f then
@@ -162,18 +180,22 @@ local function waitFor(what, seconds)
     end
 end
 
+local function leave()
+    if not locked() then return end -- the Kindle's own service has taken over
+    os.execute("route del default dev wlan0 2>/dev/null; ifconfig wlan0 0.0.0.0 2>/dev/null; wpa_cli -i wlan0 disconnect >/dev/null 2>&1")
+end
+
 --- Get online while locked. Returns how ("itself", "helped") or nil, the steps, and how to undo it.
 function Glance.connect()
-    local steps = {}
+    local steps, gave_up = {}, Glance.gaveUp() and not Measure.gap()
     local function online() return joined() and hasAddress() end
     local s = waitFor(online, Glance.OWN)
     if s then return "itself", "Wi-Fi by itself after " .. s .. " s" end
     if output("lipc-get-prop com.lab126.cmd wirelessEnable"):match("%d+") == "0" then return "off", "Wi-Fi is off" end
     table.insert(steps, "not by itself")
-    local function undo()
-        if not locked() then return end -- the Kindle's own service has taken over
-        os.execute("route del default dev wlan0 2>/dev/null; ifconfig wlan0 0.0.0.0 2>/dev/null; wpa_cli -i wlan0 disconnect >/dev/null 2>&1")
-    end
+    if gave_up then return nil, steps[1] end
+    -- On the charger it stays connected: joining again every minute would be worse
+    local undo = not Glance.staying and leave or nil
     if not joined() then
         os.execute("wpa_cli -i wlan0 reconnect >/dev/null 2>&1")
         s = waitFor(joined, Glance.JOIN)
@@ -197,6 +219,9 @@ end
 ---------------------------------------------------------------------------
 
 local asleep = false     -- between locking and waking by hand
+local stopped = false    -- no Wi-Fi: no more checks until it's locked again
+local by_hand = false    -- we joined Wi-Fi ourselves and stayed
+local live_at            -- the last good check on the charger
 local timedCheck         -- (one function, so its alarm can be found again)
 
 -- Redraw the line, and nothing else. After a long sleep the Kindle may have put a
@@ -213,9 +238,21 @@ local function redraw(all)
     UIManager:setDirty(widget, "ui", line)
 end
 
+--- Is what's on the screen at most a minute or two old, and will it stay so?
+function Glance.isLive(now)
+    return asleep and not stopped and live_at ~= nil and now - live_at < 3 * Glance.LIVE
+        and Glance.plugged() and Glance.nextCheck(now) == Glance.LIVE
+end
+
+local function leaveWifi()
+    if by_hand then leave() end
+    by_hand = false
+end
+
 local function numbers(w) return table.concat({ w.new or "", w.note or "", w.needs, w.events }, "|") end
 
 local function cancelAlarm()
+    UIManager:unschedule(timedCheck)
     local mgr = Device.wakeup_mgr
     if not mgr then return end
     mgr:removeTasks(nil, timedCheck)
@@ -223,54 +260,83 @@ local function cancelAlarm()
 end
 
 --- Seconds until the next check, or nil. Mornings start at FROM.
-function Glance.nextCheck(now)
+function Glance.nextCheck(now, first)
+    if Measure.gap() then return Measure.gap() end
     local every = Glance.every() * 60
     if every <= 0 then return nil end
     -- A Kindle that has slept for an hour goes into a deeper sleep that takes longer to
     -- leave: hourly means a little earlier than that
     if every == 3600 then every = 3420 end
+    if Glance.plugged() then every = Glance.LIVE
+    elseif first then every = Glance.FIRST end
     local t = os.date("*t", now + every)
     if t.hour >= Glance.FROM and t.hour < Glance.TO then return every end
     local day = t.hour >= Glance.TO and t.day + 1 or t.day
     return os.time{ year = t.year, month = t.month, day = day, hour = Glance.FROM, min = 0, sec = 0 } - now
 end
 
-local function arm()
+local function arm(first)
     cancelAlarm()
-    if not (asleep and Glance.enabled() and Glance.canWakeItself()) or Glance.gaveUp() then return end
-    local s = Glance.nextCheck(os.time())
+    if Measure.holding() then return end
+    if not (asleep and Glance.enabled() and Glance.canWakeItself()) or stopped then return end
+    local plugged = Glance.plugged()
+    if Glance.gaveUp() and not plugged and not Measure.gap() then return end
+    local s = Glance.nextCheck(os.time(), first)
     if not s then return end
     local level = battery()
-    if level and level < Glance.LOW then return log("battery low, no more checks") end
+    if level and level < Glance.LOW and not plugged then return log("battery low, no more checks") end
+    if plugged then UIManager:scheduleIn(s, timedCheck) end -- awake; the alarm is for when it isn't
     Device.wakeup_mgr:addTask(s, timedCheck)
 end
 
+Glance.arm = arm
+
 function timedCheck()
     if not asleep or not Glance.enabled() then return end
-    if Brief.busy then return arm() end
-    local before = numbers(Glance.words(os.time()))
+    if Brief.busy then return UIManager:scheduleIn(5, arm) end -- (not now: the alarm that rang is still in the list)
+    local before = Glance.words(os.time())
     Glance.working = os.time()
+    Glance.staying = Glance.plugged()
+    local started = os.time()
     Brief.fetchFeed(Glance.connect, function(res, ok)
         Glance.working = nil
         local connected = ok or res.how ~= nil -- ("off": turned off by hand, nothing is wrong)
-        local fails = connected and 0 or (G_reader_settings:readSetting("pixel_glance_fails") or 0) + 1
-        G_reader_settings:saveSetting("pixel_glance_fails", fails)
+        if not connected and not Glance.gaveUp() then
+            G_reader_settings:saveSetting("pixel_glance_fails", (G_reader_settings:readSetting("pixel_glance_fails") or 0) + 1)
+            G_reader_settings:saveSetting("pixel_glance_failed_at", os.time())
+        elseif connected and not (Glance.staying and res.how == "itself") then
+            -- (staying connected on the charger says nothing about joining after a sleep)
+            G_reader_settings:saveSetting("pixel_glance_fails", 0)
+        end
+        by_hand = by_hand or Glance.staying and res.how == "helped"
+        if by_hand and not Glance.plugged() then leaveWifi() end -- unplugged in the meantime
+        stopped = not connected
+        local first_live = Glance.staying and not live_at
+        live_at = ok and Glance.staying and os.time() or nil
         local w = Glance.words(os.time())
-        log("timed:", res.steps or "no answer", ok and ", fetched" or ", nothing fetched", numbers(w) ~= before and ", changed" or "")
+        local changed = numbers(w) ~= numbers(before)
+        if changed or not ok or first_live or not Glance.staying then
+            log(Glance.staying and "on the charger:" or "timed:", res.steps or "no answer", ok and ", fetched" or ", nothing fetched", changed and ", changed" or "")
+        end
         if not asleep then return end
-        redraw(true)
-        if connected then arm() end
+        if Measure.gap() then
+            Measure.checked(res.steps or "no answer", os.time() - started)
+            if stopped then Measure.stop("no Wi-Fi while locked") end
+        end
+        if changed or w.at ~= Glance.shown or not Glance.staying then redraw(not Glance.staying) end
+        if not stopped then arm() end
     end)
 end
 
 --- The sleep screen is up.
 function Glance.onLock()
     if asleep then return end
-    asleep = true
+    asleep, stopped, by_hand, live_at = true, false, false, nil
     Glance.install()
     if not Glance.enabled() then return end
     log("locked")
-    arm()
+    Measure.onLock(Glance.plugged())
+    arm(true)
     UIManager:scheduleIn(1.5, Glance.lockCheck)
 end
 
@@ -282,16 +348,27 @@ function Glance.lockCheck()
     end)
 end
 
---- The cable went in or out while locked: the battery level on the screen is old.
-function Glance.onCable()
+--- The cable went in or out while locked: the battery level on the screen is old, and from
+-- now on it checks every minute, or no longer does.
+function Glance.onCable(plugged)
     UIManager:unschedule(redraw)
     UIManager:scheduleIn(1, redraw)
+    if not asleep then return end
+    if plugged then
+        stopped = false
+        Measure.stop("plugged in")
+    else
+        live_at = nil
+        leaveWifi()
+    end
+    arm()
 end
 
 --- You pressed power.
 function Glance.onUnlock()
     if asleep and Glance.enabled() then log("opened") end
-    asleep = false
+    if asleep then Measure.stop("opened") end
+    asleep, by_hand, live_at = false, false, nil
     Glance.region = nil
     UIManager:unschedule(Glance.lockCheck)
     UIManager:unschedule(redraw)
@@ -305,7 +382,7 @@ function Glance.install()
     Glance.installed = true
     local orig = powerd.readyToSuspend
     function powerd:readyToSuspend(...)
-        if Glance.working and os.time() - Glance.working < 90 and self.lipc_handle then
+        if (Measure.holding() or Glance.working and os.time() - Glance.working < 90) and self.lipc_handle then
             self.lipc_handle:set_int_property("com.lab126.powerd", "deferSuspend", 10)
         end
         return orig(self, ...)
