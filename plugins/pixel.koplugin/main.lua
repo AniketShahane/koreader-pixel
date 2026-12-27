@@ -760,13 +760,13 @@ function Pixel:addToMainMenu(menu_items)
                             })
                             table.insert(items, {
                                 text = _("Test waking over Wi-Fi"),
-                                help_text = _("Lets the locked Kindle sleep with Wi-Fi on for two hours, and shows whether your phone can wake it. If Wi-Fi doesn't come back afterwards, restart the Kindle."),
+                                help_text = _("Lets the locked Kindle sleep with Wi-Fi on for up to six hours, and shows whether your phone can wake it. If Wi-Fi doesn't come back afterwards, restart the Kindle."),
                                 callback = function()
                                     local WakeTest = require("pixel/waketest")
                                     local ip = WakeTest.address()
                                     if ip then WakeTest.ask() end
                                     UIManager:show(require("ui/widget/infomessage"):new{
-                                        text = ip and T(_("Ready.\n\n1. Unplug the Kindle and lock it.\n2. After 2 minutes, open this on your phone, on the same Wi-Fi:\n\nhttp://%1:%2\n\n3. Open it again a few times in the next 10 minutes. Does it answer?\n4. Leave the Kindle locked for 2 hours or overnight.\n\nThen open \"Measurement\" here and take a photo."), ip, WakeTest.PORT)
+                                        text = ip and T(_("Ready.\n\n1. Unplug the Kindle and lock it.\n2. After 3 minutes, open this on your phone, on the same Wi-Fi:\n\nhttp://%1:%2\n\n3. Open it again a few times in the next 10 minutes. Does it answer?\n4. Leave the Kindle locked overnight.\n\nThen open \"Measurement\" here and take a photo."), ip, WakeTest.PORT)
                                             or _("Connect the Kindle to your home Wi-Fi first."),
                                     })
                                 end,

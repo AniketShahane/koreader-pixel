@@ -3,11 +3,17 @@ Can a phone on the same Wi-Fi wake this Kindle while it sleeps, and what does sl
 Wi-Fi on cost? Amazon's kernel drops Wi-Fi at every sleep unless it's told to wake on it
 ("wowlan"), and nothing on the Kindle tells it. This test does, for as long as it runs:
 
-1. One sleep of 20 s, by us and not by powerd. Is Wi-Fi still up afterwards?
-2. Two hours of sleeps, 5 minutes each. For the first 15 minutes a page on port 8128 answers
-   phones on the same network, so opening it shows whether that wakes the Kindle.
-3. One sleep by powerd itself, 3 minutes, still with wake on Wi-Fi: if Wi-Fi survives that
-   too, our own sleep isn't needed.
+The first run (26 December 2026) showed that this isn't enough: Wi-Fi was gone after all 12
+sleeps, though it came back by itself each time. MediaTek's driver has a switch of its own,
+and drops the network at every sleep while that is off. So now:
+
+1. Short sleeps of 20 s, by us and not by powerd, each with more of the driver's switches on,
+   until Wi-Fi is still there afterwards.
+2. 15 minutes of 5-minute sleeps in which a page on port 8128 answers phones on the same
+   network: does opening it wake the Kindle?
+3. Sleeps of 15 minutes for the rest of 6 hours. What they use, next to the first run's 8 mAh
+   an hour with 5-minute sleeps, tells what one check costs and what sleeping costs.
+4. One sleep by powerd itself, 3 minutes: if Wi-Fi survives that too, our own isn't needed.
 
 It only sleeps after an alarm was set and read back, and stops at the first sign of trouble.
 Nothing it changes survives a restart. The answers go where Measure's go.
@@ -19,12 +25,18 @@ local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
 local WakeTest = {
-    FIRST = 20, SLEEP = 300, TOTAL = 2 * 3600, THEIRS = 180, -- seconds
+    FIRST = 20, SLEEP = 300, LONG = 900, TOTAL = 6 * 3600, THEIRS = 180, -- seconds
     PORT = 8128, OPEN = 900,
     UP = 3,          -- seconds awake after each sleep
-    PATIENCE = 15,   -- seconds for Wi-Fi to come back
+    PATIENCE = 25,   -- seconds for Wi-Fi to come back
     REFUSALS = 10,
     LOW = 20,
+    LINES = 14,      -- sleeps written down one by one
+    -- What to tell the driver, one try after the other. It forgets all of it at a restart.
+    TRIES = {
+        { "SET_WOW_ENABLE 1" },
+        { "SET_CFG Wow 1", "SET_CFG WowEnable 1", "SET_CFG AdvPws 1", "SET_WOW_ENABLE 1" },
+    },
     STATE = "/sys/power/state", RTC = "/sys/class/rtc/",
 }
 
@@ -103,6 +115,73 @@ local function answer()
 end
 
 ---------------------------------------------------------------------------
+-- The Wi-Fi driver's own switches
+---------------------------------------------------------------------------
+
+local ffi = require("ffi")
+require("ffi/posix_h")
+pcall(ffi.cdef, [[
+struct pixel_wifi_cmd { char *buf; int used; int total; };
+struct pixel_wifi_req { char name[16]; void *data; char rest[16]; };
+]])
+
+--- Tell the driver something. Returns its answer ("" for none), or nil when it can't be told.
+function WakeTest.driver(cmd)
+    local C = ffi.C
+    local fd = C.socket(2, 2, 0) -- AF_INET, SOCK_DGRAM
+    if fd < 0 then return nil end
+    local buf = ffi.new("char[1024]")
+    ffi.copy(buf, cmd)
+    local c = ffi.new("struct pixel_wifi_cmd", { buf, #cmd + 1, 1024 })
+    local req = ffi.new("struct pixel_wifi_req")
+    ffi.copy(req.name, "wlan0")
+    req.data = c
+    local ok = C.ioctl(fd, 0x89F1, req) >= 0 -- SIOCDEVPRIVATE + 1
+    C.close(fd)
+    if ok then
+        local said = ffi.string(buf, math.min(1023, #ffi.string(buf, 1023):match("^%Z*")))
+        return said ~= cmd and said:gsub("%s+", " ") or ""
+    end
+    -- the other way in, where it exists; this one never answers
+    local f = io.open("/proc/net/wlan/driver", "w")
+    if not f then return nil end
+    f:setvbuf("no")
+    ok = f:write(cmd)
+    f:close()
+    return ok and "" or nil
+end
+
+-- The next set of switches. False when there is none, or the driver doesn't listen.
+local function nextTry()
+    local try = WakeTest.TRIES[run.try + 1]
+    if not try then return false end
+    run.try = run.try + 1
+    for _i, cmd in ipairs(try) do
+        if not WakeTest.driver(cmd) then
+            say("the driver didn't take: %s", cmd)
+            return false
+        end
+    end
+    -- which packets may wake it: only those for our page
+    WakeTest.driver("SET_WOW_TCP 0 " .. WakeTest.PORT)
+    WakeTest.driver("SET_WOW_UDP 0 " .. WakeTest.PORT)
+    return true
+end
+
+-- Back to how it was, or to the driver's defaults where it didn't say
+local function switchesBack()
+    if run.try == 0 then return end
+    WakeTest.driver("SET_WOW_TCP 1")
+    WakeTest.driver("SET_WOW_UDP 1")
+    if run.try > 1 then
+        for _i, key in ipairs{ "Wow", "WowEnable", "AdvPws" } do
+            WakeTest.driver("SET_CFG " .. key .. " " .. (run.was[key] or "0"))
+        end
+    end
+    WakeTest.driver("SET_WOW_ENABLE " .. (run.was.WowEnable or "0"))
+end
+
+---------------------------------------------------------------------------
 -- Sleeping
 ---------------------------------------------------------------------------
 
@@ -149,14 +228,17 @@ local function battery()
 end
 
 local function summary()
-    local minutes = (os.time() - run.at) / 60
-    say("SLEPT %.0f of %.0f min in %d sleeps", run.slept / 60, minutes, run.sleeps)
+    local minutes, left = (os.time() - run.at) / 60, battery()
+    say("SLEPT %.0f of %.0f min in %d sleeps, Wi-Fi kept in %d", run.slept / 60, minutes, run.sleeps, run.kept)
     say("woken early %d times, page opened %d times", run.early, run.hits)
-    local left = battery()
-    if left and run.left then say("used %.0f mAh, %.0f left", run.left - left, left) end
+    if not left then return end
+    say("used %.0f mAh, %.0f left", (run.left or left) - left, left)
+    if run.long_left then
+        say("15-min sleeps: %.0f mAh in %.0f min", run.long_left - left, (os.time() - run.long_at) / 60)
+    end
 end
 
--- 3. powerd's own sleep
+-- 4. powerd's own sleep
 local function theirs()
     closePage()
     summary()
@@ -175,37 +257,46 @@ end
 -- Awake for a moment after a sleep: is Wi-Fi still there, and is somebody at the page?
 function WakeTest.awake()
     if not WakeTest.holding() then return end
+    local hits = run.hits
     answer()
     if not wifiUp() then
         run.lost = run.lost or os.time()
         if os.time() - run.lost >= WakeTest.PATIENCE then
+            say("%s", run.line)
             summary()
             return finish("STOPPED: Wi-Fi lost after a sleep")
         end
         return UIManager:scheduleIn(1, WakeTest.awake)
     end
-    if run.lost then
-        run.lost = nil
-        say("Wi-Fi was away for a moment after sleep %d", run.sleeps)
-    end
-    if run.sleeps == 1 and not run.first_ok then
-        run.first_ok = true
-        say("Wi-Fi UP after the first sleep")
+    if run.line then
+        local kept = not run.lost
+        if kept then run.kept = run.kept + 1 end
+        if run.sleeps <= WakeTest.LINES then
+            say("%s, Wi-Fi %s", run.line, kept and "KEPT" or string.format("back after %d s", os.time() - run.woke))
+        end
+        run.line, run.lost = nil, nil
+        if run.trying then
+            run.trying = not kept and nextTry()
+            if not run.trying then say(kept and "KEPT with switches %d" or "Wi-Fi drops with every switch (%d)", run.try) end
+        end
     end
     save()
+    if run.hits > hits then return UIManager:scheduleIn(2, night) end -- let the answer leave first
     night()
 end
 
 function night()
     local now = os.time()
     if now - run.at >= WakeTest.TOTAL then return theirs() end
-    if now - run.at >= WakeTest.OPEN then closePage() end
+    local open = now - run.at < WakeTest.OPEN
+    if not open then closePage() end
     local level = require("pixel/glance").battery()
     if level and level < WakeTest.LOW then
         summary()
         return finish("STOPPED: battery low")
     end
-    local seconds = run.sleeps == 0 and WakeTest.FIRST or WakeTest.SLEEP
+    if not open and not run.long_at then run.long_at, run.long_left = now, battery() end
+    local seconds = run.trying and WakeTest.FIRST or open and WakeTest.SLEEP or WakeTest.LONG
     local slept, why = sleep(seconds)
     if not slept then
         run.refused = run.refused + 1
@@ -217,8 +308,13 @@ function night()
     end
     run.refused = 0
     run.sleeps, run.slept = run.sleeps + 1, run.slept + slept
-    if slept < seconds - 5 then run.early = run.early + 1 end
-    if run.sleeps <= 12 then say("sleep %d: %.0f of %d s", run.sleeps, slept, seconds) end
+    run.woke = os.time()
+    if not wifiUp() then run.lost = run.woke end
+    run.line = string.format("sleep %d: %.0f of %d s", run.sleeps, slept, seconds)
+    if slept < seconds - 5 then
+        run.early = run.early + 1
+        run.line = run.line .. ", WOKEN " .. (WakeTest.driver("GET_WOW_REASON") or ""):gsub("^%s+", "")
+    end
     UIManager:scheduleIn(WakeTest.UP, WakeTest.awake)
 end
 
@@ -233,6 +329,7 @@ function finish(why)
     UIManager:unschedule(night)
     UIManager:unschedule(start)
     Device.wakeup_mgr:removeTasks(nil, WakeTest.theirsDone)
+    switchesBack()
     os.execute("iw phy " .. run.phy .. " wowlan disable >/dev/null 2>&1")
     say("%s", why)
     save()
@@ -244,7 +341,8 @@ end
 function WakeTest.onLock(plugged)
     if not WakeTest.asked then return false end
     WakeTest.asked = nil
-    run = { lines = {}, phase = "ours", at = os.time(), left = battery(), slept = 0, sleeps = 0, early = 0, hits = 0, refused = 0 }
+    run = { lines = {}, phase = "ours", at = os.time(), left = battery(), slept = 0, sleeps = 0, early = 0, hits = 0, refused = 0,
+        kept = 0, try = 0, was = {} }
     run.phy = output("iw phy"):match("Wiphy (%w+)") or "phy0"
     say("WAKE TEST %s", os.date("%Y-%m-%d %H:%M"))
     local ip = WakeTest.address()
@@ -255,6 +353,13 @@ function WakeTest.onLock(plugged)
     say("wowlan: %s", set)
     if not set:find("any") then finish("STOPPED: wake on Wi-Fi can't be turned on"); return false end
     say("battery %.0f mAh left", run.left or 0)
+    local seen = {}
+    for _i, key in ipairs{ "Wow", "WowEnable", "AdvPws" } do
+        run.was[key] = (WakeTest.driver("GET_CFG " .. key) or ""):match("^%s*(%d+)%s*$")
+        table.insert(seen, key .. " " .. (run.was[key] or "?"))
+    end
+    say("driver: %s", table.concat(seen, ", "))
+    run.trying = nextTry()
     openPage(ip)
     save()
     UIManager:scheduleIn(20, start) -- the screen is drawn, the first check is done
