@@ -456,6 +456,7 @@ function Brief.online()
 end
 
 --- Run work() in a background process. done(result) gets the table it returned, or {}.
+-- Returns the process, so it can be stopped early.
 function Brief.run(work, timeout, done)
     local ffiutil = require("ffi/util")
     local UIManager = require("ui/uimanager")
@@ -464,7 +465,7 @@ function Brief.run(work, timeout, done)
         local ok, out = pcall(work)
         ffiutil.writeToFD(child_fd, json.encode(ok and out or { error = tostring(out) }), true)
     end, true)
-    if not pid then return done({}) end
+    if not pid then done({}); return end
     local raw, started = "", os.time()
     local function poll()
         if fd and ffiutil.getNonBlockingReadSize(fd) ~= 0 then
@@ -480,6 +481,7 @@ function Brief.run(work, timeout, done)
         done(ok and type(res) == "table" and res or {})
     end
     UIManager:scheduleIn(0.5, poll)
+    return pid
 end
 
 --- Fetch several addresses in a background process.

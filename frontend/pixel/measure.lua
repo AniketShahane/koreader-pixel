@@ -23,6 +23,13 @@ local Measure = {
 
 function Measure.file() return DataStorage:getDataDir() .. "/pixel_measure.txt" end
 
+--- The result before this one: a new test starts a new file, and the old one may not be sent yet.
+function Measure.before() return Measure.file() .. ".before" end
+function Measure.keep()
+    -- (a false start is only a few lines, and not worth an old result)
+    if #Measure.results() > 300 then os.rename(Measure.file(), Measure.before()) end
+end
+
 --- Start at the next locking.
 function Measure.ask() Measure.asked = true end
 
@@ -129,6 +136,7 @@ end
 function Measure.onLock(plugged)
     if not Measure.asked then return false end
     Measure.asked = nil
+    Measure.keep()
     local now, ma, left = os.time(), Measure.battery()
     run = { lines = {}, readings = {}, phase = "awake", at = now, last = now, left = left, asked = 0, up = 0, longest = 0 }
     say("PIXEL TEST %s", os.date("%Y-%m-%d %H:%M", now))

@@ -341,6 +341,7 @@ end
 function WakeTest.onLock(plugged)
     if not WakeTest.asked then return false end
     WakeTest.asked = nil
+    Measure.keep()
     run = { lines = {}, phase = "ours", at = os.time(), left = battery(), slept = 0, sleeps = 0, early = 0, hits = 0, refused = 0,
         kept = 0, try = 0, was = {} }
     run.phy = output("iw phy"):match("Wiphy (%w+)") or "phy0"

@@ -13,7 +13,7 @@ events and one article a day. There is no server to rent.
    Back in the editor, replace that file with this folder's [`appsscript.json`](appsscript.json).
    Not in New York time? Change `timeZone` first, for example to `Europe/London`.
 4. **Deploy > New deployment > Web app**. Execute as **Me**, access **Anyone**. Google asks for
-   permission to read your calendar, fetch a few websites and run every hour. It warns that
+   permission to read your calendar, keep files of its own in your Drive, fetch a few websites and run every hour. It warns that
    the app isn't verified, because you are its developer: choose **Advanced**, then go on.
    Copy the address that ends in `/exec`.
 5. Pick `setup` next to **Run**, and run it. The log shows a code of 8 digits.
@@ -34,6 +34,9 @@ Still, keep the address to yourself: a stranger who knows it could use up your a
   keeps track of what you've read; nothing is written to the doc. Changes arrive within an hour.
   Without a list, or when all of it is read, they come from the sites in `READS` at the top of `Code.gs`. Any RSS feed works; add its
   address to `urlFetchWhitelist` in `appsscript.json`.
+- **Kindle logs:** once a day the Kindle leaves a report in the folder "Kindle logs" in your Drive: battery, Wi-Fi,
+  errors. No messages, book names, network names or keys. The newest 30 stay. The script can only touch files it made.
+  Added this to a script you already had? Run `testLog` once, so Google can ask for that permission.
 - **After changing the script:** Deploy > Manage deployments > Edit > New version. The address stays the same.
 - **New phone, or the app was reinstalled?** Run `pair` for a new code. The old keys stop working once the new phone is connected.
 - **Lost the Kindle or the phone?** Run `disconnectAll`. Every key stops working at once.

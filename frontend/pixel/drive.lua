@@ -500,7 +500,7 @@ function Drive.sync()
     local function arrived(f, path, name, url)
         local copy = library():copyOf(path)
         if copy then
-            logger.info("Pixel/Drive: already here as", copy, "- dropping the copy", path)
+            logger.info("Pixel/Drive: dropped a copy of a book that is already here |", copy, path)
             os.remove(path)
             setHere(f, copy, url)
             res.skipped = res.skipped + 1
@@ -537,7 +537,7 @@ function Drive.sync()
                     if url and b.url == url and b.state == "here" and fileSize(b.path) then same = b.path end
                 end
                 if not url then
-                    if rerr then logger.info("Pixel/Drive: not a link", f.name, rerr) end
+                    if rerr then logger.info("Pixel/Drive: not a link:", rerr, "|", f.name) end
                     if text or rerr == "too big" then table.insert(res.not_link_ids, f.id) end
                     res.others = res.others + 1
                     table.insert(res.other_names, f.name)
@@ -551,7 +551,7 @@ function Drive.sync()
                         saved = saved and Ledger.canon(saved) or epub_path
                         arrived(f, saved, saved:match("([^/]+)$"), url)
                     else
-                        logger.warn("Pixel/Drive: saving link failed", f.name, url, saved)
+                        logger.warn("Pixel/Drive: saving link failed:", saved, "|", f.name, url)
                         res.failed[f.name] = saved
                     end
                 end
@@ -565,7 +565,7 @@ function Drive.sync()
             if ok then
                 arrived(f, path, name)
             else
-                logger.warn("Pixel/Drive: download failed", f.name, derr)
+                logger.warn("Pixel/Drive: download failed:", derr, "|", f.name)
                 res.failed[f.name] = derr
             end
         end

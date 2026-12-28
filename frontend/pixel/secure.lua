@@ -98,11 +98,15 @@ end
 
 -- One request, straight to the server: through a proxy LuaSocket would send it, key and
 -- all, without TLS. No more than `limit` bytes come back.
-local function request(url, limit, t)
+local function request(url, limit, t, body_out)
     local http, socketutil = require("socket.http"), require("socketutil")
     local body, size = {}, 0
     t.url, t.method, t.redirect = url, "GET", false
     t.headers = { ["user-agent"] = "KOReader-Pixel" }
+    if body_out then
+        t.method, t.source = "POST", require("ltn12").source.string(body_out)
+        t.headers["content-type"], t.headers["content-length"] = "application/json", tostring(#body_out)
+    end
     t.sink = function(chunk)
         size = size + #(chunk or "")
         if size > limit then return nil, "too long" end
@@ -121,19 +125,23 @@ end
 
 --- GET an https address at Google, following only redirects that stay there.
 -- Refuses to go on without a list of trusted certificates. Returns code, body.
-function Secure.get(url)
+-- With `data` it is a POST; Google then sends us elsewhere for the answer, with a GET.
+function Secure.get(url, data)
     local cafile = require("ssl").get_system_ca()
     if not cafile then return nil, "no trusted certificates" end
     for _ = 1, 4 do
         local host = url:match("^https://([%w%.%-]+)/")
         if not Secure.HOSTS[host or ""] then return nil, "unexpected address" end
-        local code, body, headers = request(url, 256 * 1024, { verify = "peer", cafile = cafile })
+        local code, body, headers = request(url, 256 * 1024, { verify = "peer", cafile = cafile }, data)
         if not code then return nil, "no connection" end
         if code < 300 or code >= 400 then return code, body end
-        url = headers.location or ""
+        url, data = headers.location or "", nil
     end
     return nil, "too many redirects"
 end
+
+--- POST to Google. Returns code, body.
+function Secure.post(url, data) return Secure.get(url, data) end
 
 --- Fetch the phone's sealed answer. It comes from the phone itself or not at all.
 function Secure.getPair(url)
