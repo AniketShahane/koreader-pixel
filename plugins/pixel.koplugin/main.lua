@@ -272,12 +272,14 @@ function Pixel:onSuspend()
     require("pixel/drive").onSuspend()
     require("pixel/brief").stop()
     require("pixel/glance").onLock()
+    require("pixel/logs").onLock()
 end
 
 -- The sleep screen is going away: the dashboard comes first, then the book.
 function Pixel:onOutOfScreenSaver()
     require("pixel/glance").onUnlock()
     require("pixel/dashboard").onWake(self.ui)
+    require("pixel/logs").onUnlock()
 end
 
 function Pixel:onNetworkConnected()
@@ -754,7 +756,7 @@ function Pixel:addToMainMenu(menu_items)
                                 callback = function()
                                     require("pixel/measure").ask()
                                     UIManager:show(require("ui/widget/infomessage"):new{
-                                        text = _("Ready.\n\n1. Unplug the Kindle and keep Wi-Fi on.\n2. Lock it with the power button.\n3. Leave it alone for 30 minutes.\n\nThen open \"Measurement\" here and take a photo."),
+                                        text = _("Ready.\n\n1. Unplug the Kindle and keep Wi-Fi on.\n2. Lock it with the power button.\n3. Leave it alone for 30 minutes.\n\nThe result goes to Claude by itself, once you wake the Kindle and it is on Wi-Fi."),
                                     })
                                 end,
                             })
@@ -766,7 +768,7 @@ function Pixel:addToMainMenu(menu_items)
                                     local ip = WakeTest.address()
                                     if ip then WakeTest.ask() end
                                     UIManager:show(require("ui/widget/infomessage"):new{
-                                        text = ip and T(_("Ready.\n\n1. Unplug the Kindle and lock it.\n2. After 3 minutes, open this on your phone, on the same Wi-Fi:\n\nhttp://%1:%2\n\n3. Open it again a few times in the next 10 minutes. Does it answer?\n4. Leave the Kindle locked overnight.\n\nThen open \"Measurement\" here and take a photo."), ip, WakeTest.PORT)
+                                        text = ip and T(_("Ready.\n\n1. Unplug the Kindle and lock it.\n2. After 3 minutes, open this on your phone, on the same Wi-Fi:\n\nhttp://%1:%2\n\n3. Open it again a few times in the next 10 minutes. Does it answer?\n4. Leave the Kindle locked overnight.\n\nThe result goes to Claude by itself, once you wake the Kindle and it is on Wi-Fi."), ip, WakeTest.PORT)
                                             or _("Connect the Kindle to your home Wi-Fi first."),
                                     })
                                 end,
@@ -783,6 +785,31 @@ function Pixel:addToMainMenu(menu_items)
                                 end,
                             })
                             return items
+                        end,
+                    },
+                    {
+                        text_func = function()
+                            local at = G_reader_settings:readSetting("pixel_logs_at")
+                            return at and T(_("Send logs to Claude: last %1"), os.date("%a %H:%M", at)) or _("Send logs to Claude")
+                        end,
+                        help_text = _("Once a day, a little after you press power, this Kindle's own logs go to the folder \"Kindle logs\" in your Google Drive, where Claude can read them. Never messages, book names, network names or keys."),
+                        enabled_func = function() return require("pixel/brief").feedUrl() ~= nil end,
+                        checked_func = on("pixel_logs"),
+                        callback = toggle("pixel_logs"),
+                    },
+                    {
+                        text = _("Send logs now"),
+                        enabled_func = function() return require("pixel/brief").feedUrl() ~= nil end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            require("ui/network/manager"):runWhenOnline(function()
+                                require("pixel/logs").send(function(ok)
+                                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                                    UIManager:show(require("ui/widget/infomessage"):new{
+                                        text = ok and _("Sent.") or _("Not sent. The reason is in the log; it tries again by itself."),
+                                    })
+                                end)
+                            end)
                         end,
                     },
                     {

@@ -14,6 +14,24 @@ const event = (o) => ({
   getAllDayEndDate: () => { assert(o.allDay); return date(o.end); },
   getMyStatus: () => o.status || 'OWNER',
 });
+// Drive, as far as a script sees it that may only touch its own files
+const drive = { files: [], down: false };
+const Drive = { Files: {
+  create: (meta, blob) => {
+    if (drive.down) throw new Error('down');
+    const f = { ...meta, id: 'f' + drive.files.length, text: blob && blob.text, trashed: false };
+    drive.files.push(f);
+    return { id: f.id };
+  },
+  list: ({ q, orderBy }) => {
+    const inside = (/^'(\w+)' in parents/.exec(q) || [])[1];
+    const name = (/name = '([^']+)'/.exec(q) || [])[1];
+    const files = drive.files.filter((f) => !f.trashed && (inside ? (f.parents || []).includes(inside) : f.name === name));
+    if (orderBy) files.sort((a, b) => (a.name < b.name ? 1 : -1));
+    return { files };
+  },
+  update: (meta, id) => Object.assign(drive.files.find((f) => f.id === id), meta),
+} };
 const props = {
   getProperty: (k) => (k in g.props ? g.props[k] : null),
   getProperties: () => ({ ...g.props }),
@@ -52,8 +70,9 @@ const ctx = vm.createContext({
   Utilities: {
     DigestAlgorithm: { SHA_256: 'sha256' }, base64Encode: (b) => b.toString('base64'),
     computeDigest: (a, t) => require('crypto').createHash(a).update(t).digest(),
-    getUuid: () => require('crypto').randomUUID(), formatDate: (d) => d.toISOString().slice(0, 10),
+    newBlob: (text) => ({ text }), getUuid: () => require('crypto').randomUUID(), formatDate: (d) => d.toISOString().slice(0, 10),
   },
+  Drive,
   Session: { getScriptTimeZone: () => 'UTC' },
   UrlFetchApp: { fetch: (u) => { if (!g.feeds[u]) throw new Error('down'); return { getContentText: () => g.feeds[u] }; } },
   XmlService: { parse: (x) => ({ getRootElement: () => el(x) }) },
@@ -171,6 +190,25 @@ same(get({ list: l.v }).list.items[3], ['New', 'https://e.com/new', '']);
 delete g.feeds[DOC];
 ctx.hourly();
 assert.strictEqual(get().list.items.length, 4); // unreachable: the last one stays
+
+// The Kindle's logs: only with its own key, one file each, not too often, not too many
+const log = (o = {}) => ctx.doPost({ postData: { contents: JSON.stringify({ key: g.props.KINDLE_KEY, log: 'line 1\nline 2', ...o }) } });
+const reports = () => drive.files.filter((f) => f.text && !f.trashed);
+assert.strictEqual(log({ key: g.props.PHONE_KEY }).error, 'key');
+assert.strictEqual(log({ key: undefined }).error, 'key');
+assert.strictEqual(log({ log: '' }).error, 'size');
+assert.strictEqual(log({ log: 'x'.repeat(150001) }).error, 'size');
+assert.strictEqual(drive.files.length, 0);
+drive.down = true;
+assert.strictEqual(log().error, 'drive');
+drive.down = false;
+same(log({ log: 'line\n'.repeat(29000) }), { saved: true });
+assert(/^kindle-log 20\d\d-\d\d-\d\d \d{4}\.txt$/.test(reports()[0].name) && reports()[0].text.endsWith('line\n'));
+assert.strictEqual(log().error, 'soon');
+for (let i = 0; i < 34; i++) { g.now += 86400; same(log({ log: 'day ' + i }), { saved: true }); }
+assert.strictEqual(reports().length, 30);
+assert(reports().some((f) => f.text.endsWith('day 33')) && !reports().some((f) => f.text.endsWith('day 3')));
+assert.strictEqual(drive.files.filter((f) => f.name === 'Kindle logs').length, 1);
 
 // Connecting again locks the old keys out and drops the old messages
 post({ needs: [msg('left')] });

@@ -9,9 +9,11 @@
  * - Messages arrive sealed. The key is on the phone and the Kindle only, so
  *   neither this script nor anyone who gets into it can read them.
  * - Every request needs a secret key. The phone's key can only write, the
- *   Kindle's key can only read and mark messages done.
+ *   Kindle's key can only read, mark messages done and leave its logs.
  * - Keys are never shown or logged. The phone gets them once, for a code that
  *   works for ten minutes and five tries.
+ * - The Kindle's logs, without messages or keys, go to a folder "Kindle logs" in your Drive.
+ *   The permission for that covers only files this script made, none of your others.
  * - A message is deleted when you mark it done, when it leaves your phone's
  *   notification shade, or after 24 hours.
  */
@@ -39,6 +41,10 @@ const MAX_EVENTS = 6;
 const DAYS_AHEAD = 7;
 const CALENDAR_CACHE = 300; // seconds
 const MAX_LIST = 400;       // articles on the reading list
+const MAX_LOG = 150000;     // characters of one report from the Kindle
+const LOG_GAP = 300;        // seconds between two reports
+const KEEP_LOGS = 30;       // reports; older ones go to Drive's trash
+const LOG_FOLDER = 'Kindle logs';
 
 /** Run this once by hand. It ends with a code for the phone app. */
 function setup() {
@@ -140,7 +146,10 @@ function redeem_(code, now) {
  */
 function doPost(e) {
   const body = String((e && e.postData && e.postData.contents) || '');
-  const d = body.length <= MAX_POST ? parse_(body) : null;
+  // Room for a report whose every line end takes two characters
+  const d = body.length <= MAX_LOG * 1.5 ? parse_(body) : null;
+  if (d && typeof d.log === 'string') return reply_(allowed_(d.key, 'KINDLE_KEY') ? saveLog_(d.log, now_()) : { error: 'key' });
+  if (body.length > MAX_POST) return reply_({ error: 'key' });
   if (d && d.pair) return reply_(redeem_(d.pair, now_()));
   if (!d || !allowed_(d.key, 'PHONE_KEY')) return reply_({ error: 'key' });
   if (!Array.isArray(d.needs)) return reply_({ error: 'needs' });
@@ -167,6 +176,50 @@ function doPost(e) {
     return Object.keys(fresh).length - 1;
   });
   return reply_({ ok: true, kept });
+}
+
+// ----------------------------------------------------------- the Kindle's logs
+
+/** Keep a report as a text file in Drive. Someone with the Kindle's key can't fill it up. */
+function saveLog_(text, now) {
+  if (!text || text.length > MAX_LOG) return { error: 'size' };
+  const cache = CacheService.getScriptCache();
+  return withLock_(() => {
+    if (cache.get('log')) return { error: 'soon' };
+    const phone = parse_(PropertiesService.getScriptProperties().getProperty('phone'));
+    const about = 'relay: phone last heard ' + (phone ? Math.round((now - phone.at) / 360) / 10 + ' h ago' : 'never')
+      + ', reading list ' + (cache.get('list') ? 'ok' : 'not loaded') + '\n';
+    try {
+      const folder = logFolder_();
+      // The name sorts by time, in UTC
+      const name = 'kindle-log ' + new Date(now * 1000).toISOString().slice(0, 16).replace('T', ' ').replace(':', '') + '.txt';
+      Drive.Files.create({ name, parents: [folder] }, Utilities.newBlob(about + text, 'text/plain', name));
+      cache.put('log', '1', LOG_GAP);
+      const all = Drive.Files.list({
+        q: "'" + folder + "' in parents and trashed = false", orderBy: 'name desc', pageSize: 100, fields: 'files(id,name)',
+      }).files || [];
+      all.filter((f) => /^kindle-log /.test(f.name)).slice(KEEP_LOGS)
+        .forEach((f) => Drive.Files.update({ trashed: true }, f.id));
+      return { saved: true };
+    } catch (err) {
+      console.warn('Kindle log: ' + err);
+      return { error: 'drive' };
+    }
+  });
+}
+
+/** The folder this script made. (It can't see any other, even one with the same name.) */
+function logFolder_() {
+  const type = 'application/vnd.google-apps.folder';
+  const found = Drive.Files.list({
+    q: "name = '" + LOG_FOLDER + "' and mimeType = '" + type + "' and trashed = false", fields: 'files(id)',
+  }).files || [];
+  return (found[0] || Drive.Files.create({ name: LOG_FOLDER, mimeType: type })).id;
+}
+
+/** Run this once by hand after adding the logs: it asks for the permission and leaves a first file. */
+function testLog() {
+  console.log(JSON.stringify(saveLog_('A test, made by hand.', now_())));
 }
 
 // ------------------------------------------------------------------ messages
