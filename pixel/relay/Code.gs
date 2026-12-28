@@ -12,7 +12,8 @@
  *   Kindle's key can only read, mark messages done and leave its logs.
  * - Keys are never shown or logged. The phone gets them once, for a code that
  *   works for ten minutes and five tries.
- * - The Kindle's logs, without messages or keys, go to a folder "Kindle logs" in your Drive.
+ * - The Kindle's logs, without messages or keys, go to a private folder "Kindle logs" in your Drive.
+ *   If that folder is ever shared with anyone, nothing more is saved there.
  *   The permission for that covers only files this script made, none of your others.
  * - A message is deleted when you mark it done, when it leaves your phone's
  *   notification shade, or after 24 hours.
@@ -41,9 +42,9 @@ const MAX_EVENTS = 6;
 const DAYS_AHEAD = 7;
 const CALENDAR_CACHE = 300; // seconds
 const MAX_LIST = 400;       // articles on the reading list
-const MAX_LOG = 150000;     // characters of one report from the Kindle
+const MAX_LOG = 100000;     // characters of one report from the Kindle
 const LOG_GAP = 300;        // seconds between two reports
-const KEEP_LOGS = 30;       // reports; older ones go to Drive's trash
+const KEEP_LOGS = 14;       // reports; older ones are deleted for good
 const LOG_FOLDER = 'Kindle logs';
 
 /** Run this once by hand. It ends with a code for the phone app. */
@@ -148,7 +149,7 @@ function doPost(e) {
   const body = String((e && e.postData && e.postData.contents) || '');
   // Room for a report whose every line end takes two characters
   const d = body.length <= MAX_LOG * 1.5 ? parse_(body) : null;
-  if (d && typeof d.log === 'string') return reply_(allowed_(d.key, 'KINDLE_KEY') ? saveLog_(d.log, now_()) : { error: 'key' });
+  if (d && typeof d.log === 'string') return reply_(allowed_(d.key, 'KINDLE_KEY') ? saveLog_(d.log, d.v, now_()) : { error: 'key' });
   if (body.length > MAX_POST) return reply_({ error: 'key' });
   if (d && d.pair) return reply_(redeem_(d.pair, now_()));
   if (!d || !allowed_(d.key, 'PHONE_KEY')) return reply_({ error: 'key' });
@@ -181,7 +182,9 @@ function doPost(e) {
 // ----------------------------------------------------------- the Kindle's logs
 
 /** Keep a report as a text file in Drive. Someone with the Kindle's key can't fill it up. */
-function saveLog_(text, now) {
+function saveLog_(text, v, now) {
+  // Version 1 cut private parts out of raw logs. Version 2 sends only a fixed list of facts.
+  if (v !== 2) return { error: 'old' };
   if (!text || text.length > MAX_LOG) return { error: 'size' };
   const cache = CacheService.getScriptCache();
   return withLock_(() => {
@@ -191,21 +194,33 @@ function saveLog_(text, now) {
       + ', reading list ' + (cache.get('list') ? 'ok' : 'not loaded') + '\n';
     try {
       const folder = logFolder_();
+      if (!private_(folder)) return { error: 'shared' };
       // The name sorts by time, in UTC
       const name = 'kindle-log ' + new Date(now * 1000).toISOString().slice(0, 16).replace('T', ' ').replace(':', '') + '.txt';
-      Drive.Files.create({ name, parents: [folder] }, Utilities.newBlob(about + text, 'text/plain', name));
+      const file = Drive.Files.create({ name, parents: [folder] }, Utilities.newBlob(about + text, 'text/plain', name));
+      if (!private_(file.id)) {
+        Drive.Files.remove(file.id);
+        return { error: 'shared' };
+      }
       cache.put('log', '1', LOG_GAP);
       const all = Drive.Files.list({
         q: "'" + folder + "' in parents and trashed = false", orderBy: 'name desc', pageSize: 100, fields: 'files(id,name)',
       }).files || [];
       all.filter((f) => /^kindle-log /.test(f.name)).slice(KEEP_LOGS)
-        .forEach((f) => Drive.Files.update({ trashed: true }, f.id));
+        .forEach((f) => Drive.Files.remove(f.id));
       return { saved: true };
     } catch (err) {
       console.warn('Kindle log: ' + err);
       return { error: 'drive' };
     }
   });
+}
+
+/** Only you can open it: not shared with a person, a group or by link. When in doubt: false. */
+function private_(id) {
+  const f = Drive.Files.get(id, { fields: 'shared,permissions(type,role)' });
+  return f.shared === false && Array.isArray(f.permissions) && f.permissions.length === 1
+    && f.permissions[0].type === 'user' && f.permissions[0].role === 'owner';
 }
 
 /** The folder this script made. (It can't see any other, even one with the same name.) */
@@ -219,7 +234,7 @@ function logFolder_() {
 
 /** Run this once by hand after adding the logs: it asks for the permission and leaves a first file. */
 function testLog() {
-  console.log(JSON.stringify(saveLog_('A test, made by hand.', now_())));
+  console.log(JSON.stringify(saveLog_('A test, made by hand.', 2, now_())));
 }
 
 // ------------------------------------------------------------------ messages
