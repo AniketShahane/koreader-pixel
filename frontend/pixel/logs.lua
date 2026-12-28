@@ -6,8 +6,8 @@ once a day, sent to the relay in your own Google account, which keeps it in your
 * It goes out a little after you press power, when Wi-Fi is up anyway. It never turns Wi-Fi on,
   never wakes the Kindle, and stops when you lock it.
 * Once a day, and sooner when a measurement has finished since.
-* It leaves out what is private (see Logs.scrub): keys, addresses of pages, book names,
-  network names. The logs never held messages.
+* It sends only what is on a list (see "What may go out"): numbers, places in our code, and
+  reasons we know. Never messages, events, book names, page or network addresses, or keys.
 ]]
 
 local Brief = require("pixel/brief")
@@ -23,8 +23,8 @@ local Logs = {
     GAP = 600,                 -- and between two because of a measurement
     TRY = { 15, 60, 240 },     -- seconds after waking; the dashboard goes first
     WAIT = { 3600, 6 * 3600, 24 * 3600 }, -- after 1, 2, 3 or more failures in a row
-    CRASH = 24000, PROBLEMS = 60, -- characters of the newest crash.log, and kinds of problems
-    MAX = 140000,              -- the relay takes 150000
+    PROBLEMS = 60,             -- kinds of problems in a report
+    MAX = 90000,               -- characters; the relay takes 100000
 }
 
 function Logs.enabled() return G_reader_settings:nilOrTrue("pixel_logs") and Brief.feedUrl() ~= nil end
@@ -51,80 +51,102 @@ local function output(cmd)
 end
 
 ---------------------------------------------------------------------------
--- What stays out
+-- What may go out
+--
+-- crash.log can hold anything: book names, addresses, a line of a message. Picking the private
+-- parts out would miss one some day, so it's the other way round: nothing from it is sent
+-- unless it is on a list here. All other text becomes "<not shown>".
 ---------------------------------------------------------------------------
 
-local BOOK_EXT = {}
-for ext in ("epub pdf mobi azw azw3 kfx prc pdb fb2 djvu cbz cbr txt md rtf doc docx odt html htm sdr zip"):gmatch("%S+") do
-    BOOK_EXT[ext] = true
+-- What our own warnings start with. What comes after it is looked at by safeTail.
+local OURS = {
+    "Pixel flash: screen has no", "Pixel flash failed:", "Pixel transition failed:", "Pixel transition hook failed:",
+    "Pixel/Claude: 400 with fallbacks, retrying without:",
+    "Pixel/Claude: request subprocess gave no answer, retrying in-process", "Pixel: explain failed:",
+    "Pixel/Drive: saving link failed", "Pixel/Drive: download failed", "Pixel/Drive: can't update the ledger",
+    "Pixel/Drive: automatic sync failed", "Pixel sleep screen halftone:", "Pixel sleep screen:",
+    "Pixel/Brief: article not saved:", "Pixel/Brief: the feed's answer isn't one of ours; check its key",
+    "Pixel/Brief: feed_error", "Pixel/Brief: weather_error", "Pixel/Brief: pair_error", "Pixel/Brief: places_error",
+    "Pixel: default cover failed", "Pixel dashboard cover:", "Pixel dashboard:", "Pixel/cover: drawing failed for",
+    "Pixel/Logs: not sent:",
+}
+-- Reasons that say nothing about you
+local REASONS = {
+    "timeout", "timed out", "connection refused", "no connection", "no answer", "network unreachable",
+    "network is unreachable", "host or service not provided", "temporary failure in name resolution", "too many redirects",
+    "unexpected address", "no trusted certificates", "certificate verify failed", "wantread", "closed", "cut short",
+    "bad result", "cancelled", "no space left", "folder not found or not shared", "folder not shared", "too long",
+}
+local ANSWERS = { failed = true, key = true, needs = true, size = true, soon = true, drive = true, shared = true, old = true }
+-- Lua's own messages. The names in them are names in our code.
+local LUA = {
+    "^attempt to [%l ]+ '[%w_]+' %([%l ]+%)", "^attempt to [%l ]+", "^bad argument #%d+ to '[%w_%?]+' %([%l ,]+%)",
+    "^stack overflow", "^not enough memory", "^module '[%w_/%.%-]+' not found",
+}
+
+-- "frontend/x.lua:12" when the text has a place in KOReader's code.
+local function place(text)
+    for _i, dir in ipairs{ "frontend/", "plugins/", "ffi/", "reader%.lua" } do
+        local found = text:match("(" .. dir .. "[%w_/%-%.]*:%d+)")
+        if found and (found:find("%.lua:%d+$")) and not found:find("%.sdr/") then return found end
+    end
 end
 
--- The same book always gets the same name, so a problem with one can still be followed.
-local function alias(name)
-    return "<book " .. require("ffi/sha2").md5(name):sub(1, 6) .. ">"
+local function luaError(text)
+    local at = place(text)
+    if not at then return nil end
+    local e = select(2, text:find(at, 1, true))
+    local message = text:sub(e + 1):gsub("^:%s*", "")
+    for _i, pattern in ipairs(LUA) do
+        local known = message:match(pattern)
+        if known then return at .. ": " .. known end
+    end
+    return at .. ": <not shown>"
 end
 
--- A path outside KOReader's own folder: only its file type stays.
-local function hidePath(root, rest)
-    if rest:match("^koreader") or rest:match("^extensions") then return nil end
-    local from = 1
-    while true do
-        local s, e, ext = rest:find("%.(%w+)", from)
-        if not s then break end
-        if BOOK_EXT[ext:lower()] then
-            return root .. alias(rest:sub(1, s - 1)) .. rest:sub(s, e), rest:sub(e + 1)
+local function safeTail(text)
+    text = util.trim(text)
+    if text == "" then return "" end
+    local found = luaError(text)
+    if found then return found end
+    if ANSWERS[text] then return text end
+    local lower = text:lower()
+    for _i, reason in ipairs(REASONS) do
+        if lower:find(reason, 1, true) then return reason end
+    end
+    return text:match("^%d%d%d$") or lower:match("^d%a+ e?r?r?o?r? ?(%d%d%d)$") or "<not shown>"
+end
+
+--- One line of crash.log, as it may go out. nil when there's nothing to say about it.
+function Logs.safeLine(text)
+    if text:match("^%S*luajit: ") then return "CRASH " .. (luaError(text) or "<not shown>") end
+    local level, rest = text:match("^(%u+)%s+(.*)")
+    if level ~= "WARN" and level ~= "ERROR" then return nil end
+    for _i, start in ipairs(OURS) do
+        if rest:sub(1, #start) == start then
+            -- (after " | " comes a name)
+            local tail = rest:sub(#start + 1):gsub("^:", ""):gsub("%s| .*", "")
+            return util.trim(level .. " " .. start .. " " .. safeTail(tail))
         end
-        from = e + 1
     end
-    return root .. "<path>", ""
+    return level .. " " .. (luaError(rest) or "from KOReader itself <not shown>")
 end
 
-local function hidePaths(line)
-    local out, pos = {}, 1
-    while true do
-        local s, e = line:find("/mnt/[%w%-]*us/", pos)
-        if not s then break end
-        table.insert(out, line:sub(pos, s - 1))
-        local shown, rest = hidePath(line:sub(s, e), line:sub(e + 1))
-        if shown then
-            table.insert(out, shown)
-            line, pos = rest, 1
-        else
-            table.insert(out, line:sub(s, e))
-            pos = e + 1
-        end
-    end
-    table.insert(out, line:sub(pos))
-    return table.concat(out)
-end
-
-local function hideLine(line)
-    -- After " | " comes a name (see pixel/drive.lua). Builds before this one had no such mark.
-    line = line:gsub("(Pixel/%w+: [^|]*) | .*", "%1 | <name>")
-    for _i, words in ipairs{ "not a link", "saving link failed", "download failed", "already here as" } do
-        line = line:gsub("(Pixel/Drive: " .. words .. ") .*", "%1 <name>")
-    end
-    line = line:gsub("(https?://[%w%.%-]+)[^%s\"')>]*", "%1/…")
-    line = hidePaths(line)
-    line = line:gsub("%f[%w][%w%.%+_%-]+@[%w%-]+%.[%w%.%-]+", "<email>")
-    line = line:gsub("%x%x:%x%x:%x%x:%x%x:%x%x:%x%x", "<mac>")
-    line = line:gsub("%f[%d]%d+%.%d+%.%d+%.%d+%f[^%d%.]", "<ip>")
-    line = line:gsub("([sS][sS][iI][dD][%w_]*[\"']?%s*[=:]%s*).*", "%1<name>")
-    -- Keys and the like: long, with digits and letters mixed
-    line = line:gsub("[%w_%-]+", function(w)
-        -- (KOReader's own version is long too)
-        if #w >= 24 and w:find("%d") and w:find("%a") and not w:find("%-g%x+_%d%d%d%d%-%d%d%-%d%d") then return "<key>" end
-    end)
-    return line
-end
-
---- A log without keys, addresses of pages, book names, network names.
-function Logs.scrub(text)
+--- Our own files hold no names. This is the net under that: anything shaped like an address or a key goes.
+function Logs.mask(text)
     local out = {}
-    for line in (util.fixUtf8(text, "?") .. "\n"):gmatch("([^\n]*)\n") do
-        table.insert(out, hideLine(line:gsub("%c", " "))) -- (%c: colours in crash.log)
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:sub(1, 200):gsub("[^ -~]", " ")
+        line = line:gsub("%a+://%S*", "<address>"):gsub("/mnt/.*", "<path>"):gsub("%S+@%S+", "<email>")
+        line = line:gsub("%x%x[:%-]%x%x[:%-]%x%x[:%-]%x%x[:%-]%x%x[:%-]%x%x", "<mac>")
+        line = line:gsub("%d+%.%d+%.%d+%.%d+", "<ip>")
+        line = line:gsub("[sS][sS][iI][dD].*", "<network>")
+        line = line:gsub("[%w_%-]+", function(w)
+            if #w >= 24 and w:find("%d") and w:find("%a") then return "<key>" end
+        end)
+        table.insert(out, line)
     end
-    if out[#out] == "" then table.remove(out) end
+    while out[#out] == "" do table.remove(out) end
     return table.concat(out, "\n")
 end
 
@@ -134,30 +156,50 @@ end
 
 --- Every kind of warning, error and crash in a log, with how often and when last, newest first.
 function Logs.problems(text)
-    local seen, list, n = {}, {}, 0
+    local seen, list, when = {}, {}, nil
     for line in text:gmatch("[^\n]+") do
-        local when, what = line:match("^(%d+/%d+/%d+%-%d+:%d+:%d+) (.*)")
-        n = n + 1
-        local plain = what or line
-        if plain:match("^WARN") or plain:match("^ERROR") or plain:find("luajit: ", 1, true)
-            or plain:find("stack traceback", 1, true) or plain:find("[%w_/]+%.lua:%d+: ") and not plain:match("^%u+ ") and not plain:match("^%s") then
-            local kind = plain:gsub("%d+", "#")
+        local stamp, what = line:match("^(%d+/%d+/%d+%-%d+:%d+:%d+) (.*)")
+        when = stamp or when
+        local shown = Logs.safeLine(what or line)
+        if shown then
+            local kind = shown:gsub("%d+", "#")
             local p = seen[kind]
             if not p then
                 p = { count = 0 }
                 seen[kind] = p
                 table.insert(list, p)
             end
-            p.count, p.when, p.line, p.order = p.count + 1, when or p.when, plain, n
+            p.count, p.when, p.line = p.count + 1, when, shown
+            for i, q in ipairs(list) do if q == p then table.remove(list, i); break end end
+            table.insert(list, p) -- the newest is last
         end
     end
-    table.sort(list, function(a, b) return a.order > b.order end)
     local out = {}
-    for i = 1, math.min(#list, Logs.PROBLEMS) do
+    for i = #list, math.max(1, #list - Logs.PROBLEMS + 1), -1 do
         local p = list[i]
-        table.insert(out, string.format("%dx, last %s: %s", p.count, p.when or "?", util.fixUtf8(p.line:sub(1, 400), "")))
+        table.insert(out, string.format("%dx, last %s: %s", p.count, p.when or "?", p.line))
     end
     if #list > #out then table.insert(out, "and " .. #list - #out .. " older kinds") end
+    return table.concat(out, "\n")
+end
+
+--- The way to the last few crashes: only places in the code.
+function Logs.crashes(text)
+    local list, cur, when = {}, nil, nil
+    for line in text:gmatch("[^\n]+") do
+        when = line:match("^(%d+/%d+/%d+%-%d+:%d+:%d+) ") or when
+        if line:match("^%S*luajit: ") then
+            cur = { "after " .. (when or "?") .. ": " .. Logs.safeLine(line) }
+            table.insert(list, cur)
+        elseif cur and line:match("^%s") then
+            local at = place(line)
+            if at and #cur < 14 then
+                table.insert(cur, "  " .. at .. (line:match(" in function '[%w_:%.]+'$") or ""))
+            end
+        elseif cur and not line:match("^stack traceback") then cur = nil end
+    end
+    local out = {}
+    for i = math.max(1, #list - 4), #list do table.insert(out, table.concat(list[i], "\n")) end
     return table.concat(out, "\n")
 end
 
@@ -165,7 +207,7 @@ end
 local function settings()
     local out = {}
     for k, v in pairs(G_reader_settings.data or {}) do
-        if type(k) == "string" and k:match("^pixel_") and (type(v) == "number" or type(v) == "boolean") then
+        if type(k) == "string" and k:match("^pixel_[%l_]+$") and (type(v) == "number" or type(v) == "boolean") then
             table.insert(out, k .. "=" .. tostring(v))
         end
     end
@@ -186,27 +228,24 @@ local function facts(now)
             left and string.format("%.0f", left) or "?", ma and string.format("%.0f", ma) or "?"),
         "storage: " .. output("df -h /mnt/us | tail -n 1 | awk '{print $3\" used, \"$4\" free\"}'"),
         "memory: " .. output("grep MemAvailable /proc/meminfo"):gsub("%s+", " "),
-        "feed: " .. ago(feed.at) .. ", phone: " .. ago(feed.phone_at) .. string.format(", %d messages, %d of them locked, %d events",
-            #(feed.needs or {}), feed.locked or 0, #(feed.events or {})),
+        "feed: " .. ago(feed.at) .. ", phone: " .. ago(feed.phone_at) .. string.format(", %d messages it can't open", feed.locked or 0),
         "book sync: " .. ago(require("pixel/drive").last_sync),
         "settings: " .. settings(),
     }, "\n")
 end
 
---- The whole report, already scrubbed.
+--- The whole report. Every part is made of things that may go out.
 function Logs.report(now)
-    local dir = DataStorage:getDataDir()
-    local crash = read(dir .. "/crash.log", 500000)
+    local crash = read(DataStorage:getDataDir() .. "/crash.log", 500000)
     local parts = {}
-    local function add(title, text) table.insert(parts, "## " .. title .. "\n" .. (text ~= "" and Logs.scrub(text) or "nothing")) end
+    local function add(title, text) table.insert(parts, "## " .. title .. "\n" .. (text ~= "" and text or "nothing")) end
     add("Kindle", facts(now))
-    add("Problems in crash.log", Logs.problems(crash))
-    add("Newest measurement", read(Measure.file(), 20000))
-    add("Measurement before that", read(Measure.before(), 20000))
-    add("Checks while locked", read(require("pixel/glance").logFile(), 40000))
-    add("End of crash.log", crash:sub(-Logs.CRASH):gsub("^[^\n]*\n", "", 1))
-    local text = table.concat(parts, "\n\n")
-    return #text <= Logs.MAX and text or util.fixUtf8(text:sub(1, Logs.MAX), "") .. "\n(cut)"
+    add("Problems", Logs.problems(crash))
+    add("Last crashes", Logs.crashes(crash))
+    add("Newest measurement", Logs.mask(read(Measure.file(), 20000)))
+    add("Measurement before that", Logs.mask(read(Measure.before(), 20000)))
+    add("Checks while locked", Logs.mask(read(require("pixel/glance").logFile(), 40000)))
+    return table.concat(parts, "\n\n"):sub(1, Logs.MAX)
 end
 
 ---------------------------------------------------------------------------
@@ -236,7 +275,7 @@ function Logs.send(done)
     Logs.pid = Brief.run(function()
         local key = url:match("[?&]key=(%w+)")
         local ok, code, body = pcall(require("pixel/secure").post, (url:gsub("%?.*", "")),
-            require("rapidjson").encode({ key = key, log = Logs.report(now) }))
+            require("rapidjson").encode({ key = key, v = 2, log = Logs.report(now) }))
         -- (a crash could quote the key)
         if not ok then return { error = "failed" } end
         local fine, said = pcall(require("rapidjson").decode, code == 200 and body or "")

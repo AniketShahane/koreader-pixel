@@ -15,11 +15,11 @@ const event = (o) => ({
   getMyStatus: () => o.status || 'OWNER',
 });
 // Drive, as far as a script sees it that may only touch its own files
-const drive = { files: [], down: false };
+const drive = { files: [], made: 0, down: false };
 const Drive = { Files: {
   create: (meta, blob) => {
     if (drive.down) throw new Error('down');
-    const f = { ...meta, id: 'f' + drive.files.length, text: blob && blob.text, trashed: false };
+    const f = { ...meta, id: 'f' + drive.made++, text: blob && blob.text, trashed: false };
     drive.files.push(f);
     return { id: f.id };
   },
@@ -30,7 +30,12 @@ const Drive = { Files: {
     if (orderBy) files.sort((a, b) => (a.name < b.name ? 1 : -1));
     return { files };
   },
-  update: (meta, id) => Object.assign(drive.files.find((f) => f.id === id), meta),
+  get: (id) => {
+    const f = drive.files.find((x) => x.id === id);
+    const all = [f, ...drive.files.filter((x) => (f.parents || []).includes(x.id))].flatMap((x) => x.sharedWith || []);
+    return { shared: all.length > 0, permissions: [{ type: 'user', role: 'owner' }, ...all] };
+  },
+  remove: (id) => { drive.files.splice(drive.files.findIndex((f) => f.id === id), 1); },
 } };
 const props = {
   getProperty: (k) => (k in g.props ? g.props[k] : null),
@@ -192,23 +197,35 @@ ctx.hourly();
 assert.strictEqual(get().list.items.length, 4); // unreachable: the last one stays
 
 // The Kindle's logs: only with its own key, one file each, not too often, not too many
-const log = (o = {}) => ctx.doPost({ postData: { contents: JSON.stringify({ key: g.props.KINDLE_KEY, log: 'line 1\nline 2', ...o }) } });
+const log = (o = {}) => ctx.doPost({ postData: { contents: JSON.stringify({ key: g.props.KINDLE_KEY, v: 2, log: 'line 1\nline 2', ...o }) } });
 const reports = () => drive.files.filter((f) => f.text && !f.trashed);
 assert.strictEqual(log({ key: g.props.PHONE_KEY }).error, 'key');
 assert.strictEqual(log({ key: undefined }).error, 'key');
 assert.strictEqual(log({ log: '' }).error, 'size');
-assert.strictEqual(log({ log: 'x'.repeat(150001) }).error, 'size');
+assert.strictEqual(log({ log: 'x'.repeat(100001) }).error, 'size');
+assert.strictEqual(log({ v: undefined }).error, 'old');
 assert.strictEqual(drive.files.length, 0);
 drive.down = true;
 assert.strictEqual(log().error, 'drive');
 drive.down = false;
-same(log({ log: 'line\n'.repeat(29000) }), { saved: true });
+same(log({ log: 'line\n'.repeat(19000) }), { saved: true });
 assert(/^kindle-log 20\d\d-\d\d-\d\d \d{4}\.txt$/.test(reports()[0].name) && reports()[0].text.endsWith('line\n'));
 assert.strictEqual(log().error, 'soon');
 for (let i = 0; i < 34; i++) { g.now += 86400; same(log({ log: 'day ' + i }), { saved: true }); }
-assert.strictEqual(reports().length, 30);
-assert(reports().some((f) => f.text.endsWith('day 33')) && !reports().some((f) => f.text.endsWith('day 3')));
+assert.strictEqual(reports().length, 14);
+assert(reports().some((f) => f.text.endsWith('day 33')) && !reports().some((f) => f.text.endsWith('day 19')));
 assert.strictEqual(drive.files.filter((f) => f.name === 'Kindle logs').length, 1);
+
+// A shared folder, by link or with a person, gets nothing more; private again, it does
+const folder = drive.files.find((f) => f.name === 'Kindle logs');
+for (const who of [{ type: 'anyone', role: 'reader' }, { type: 'user', role: 'reader' }]) {
+  g.now += 86400;
+  folder.sharedWith = [who];
+  assert.strictEqual(log({ log: 'secret' }).error, 'shared');
+  assert(!drive.files.some((f) => /secret/.test(f.text || '')));
+}
+folder.sharedWith = [];
+same(log(), { saved: true });
 
 // Connecting again locks the old keys out and drops the old messages
 post({ needs: [msg('left')] });

@@ -792,7 +792,7 @@ function Pixel:addToMainMenu(menu_items)
                             local at = G_reader_settings:readSetting("pixel_logs_at")
                             return at and T(_("Send logs to Claude: last %1"), os.date("%a %H:%M", at)) or _("Send logs to Claude")
                         end,
-                        help_text = _("Once a day, a little after you press power, this Kindle's own logs go to the folder \"Kindle logs\" in your Google Drive, where Claude can read them. Never messages, book names, network names or keys."),
+                        help_text = _("Once a day, a little after you press power, this Kindle sends battery use, Wi-Fi behaviour and errors to a private folder in your Google Drive, where Claude can read them. Never messages, events, book names, addresses or keys."),
                         enabled_func = function() return require("pixel/brief").feedUrl() ~= nil end,
                         checked_func = on("pixel_logs"),
                         callback = toggle("pixel_logs"),
