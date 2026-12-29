@@ -284,6 +284,7 @@ end
 
 function Pixel:onNetworkConnected()
     require("pixel/drive").onNetworkConnected()
+    require("pixel/brief").onNetworkConnected()
 end
 
 function Pixel:onReaderReady()
@@ -723,7 +724,7 @@ function Pixel:addToMainMenu(menu_items)
                         text_func = function()
                             local Glance = require("pixel/glance")
                             local m = Glance.every()
-                            if m > 0 and Glance.gaveUp() then return _("Check while locked: once a day, no Wi-Fi") end
+                            if m > 0 and Glance.gaveUp() and not require("pixel/nap").possible() then return _("Check while locked: once a day, no Wi-Fi") end
                             return T(_("Check while locked: %1"), glanceWords(m))
                         end,
                         help_text = _("Between 7 AM and 11 PM the locked Kindle wakes for a moment, looks for new messages and updates the line: once 5 minutes after locking, then as often as you choose. The page doesn't open. The more often, the more battery it costs. It pauses below 20%. On a charger it looks every minute instead, and the line says LIVE."),

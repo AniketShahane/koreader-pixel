@@ -21,6 +21,7 @@ Nothing it changes survives a restart. The answers go where Measure's go.
 
 local Device = require("device")
 local Measure = require("pixel/measure")
+local Nap = require("pixel/nap")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
@@ -37,7 +38,6 @@ local WakeTest = {
         { "SET_WOW_ENABLE 1" },
         { "SET_CFG Wow 1", "SET_CFG WowEnable 1", "SET_CFG AdvPws 1", "SET_WOW_ENABLE 1" },
     },
-    STATE = "/sys/power/state", RTC = "/sys/class/rtc/",
 }
 
 local run
@@ -72,7 +72,8 @@ function WakeTest.running() return run ~= nil end
 --- While we sleep and wake by ourselves, powerd must not. (Glance tells it to wait.)
 function WakeTest.holding() return run ~= nil and run.phase == "ours" end
 
-local function wifiUp() return output("wpa_cli -i wlan0 status"):find("wpa_state=COMPLETED", 1, true) ~= nil end
+local wifiUp, sleep = Nap.wifiUp, Nap.sleep
+WakeTest.driver = Nap.driver
 
 ---------------------------------------------------------------------------
 -- The page a phone can open, only from the same network and only for a while
@@ -118,39 +119,6 @@ end
 -- The Wi-Fi driver's own switches
 ---------------------------------------------------------------------------
 
-local ffi = require("ffi")
-require("ffi/posix_h")
-pcall(ffi.cdef, [[
-struct pixel_wifi_cmd { char *buf; int used; int total; };
-struct pixel_wifi_req { char name[16]; void *data; char rest[16]; };
-]])
-
---- Tell the driver something. Returns its answer ("" for none), or nil when it can't be told.
-function WakeTest.driver(cmd)
-    local C = ffi.C
-    local fd = C.socket(2, 2, 0) -- AF_INET, SOCK_DGRAM
-    if fd < 0 then return nil end
-    local buf = ffi.new("char[1024]")
-    ffi.copy(buf, cmd)
-    local c = ffi.new("struct pixel_wifi_cmd", { buf, #cmd + 1, 1024 })
-    local req = ffi.new("struct pixel_wifi_req")
-    ffi.copy(req.name, "wlan0")
-    req.data = c
-    local ok = C.ioctl(fd, 0x89F1, req) >= 0 -- SIOCDEVPRIVATE + 1
-    C.close(fd)
-    if ok then
-        local said = ffi.string(buf, math.min(1023, #ffi.string(buf, 1023):match("^%Z*")))
-        return said ~= cmd and said:gsub("%s+", " ") or ""
-    end
-    -- the other way in, where it exists; this one never answers
-    local f = io.open("/proc/net/wlan/driver", "w")
-    if not f then return nil end
-    f:setvbuf("no")
-    ok = f:write(cmd)
-    f:close()
-    return ok and "" or nil
-end
-
 -- The next set of switches. False when there is none, or the driver doesn't listen.
 local function nextTry()
     local try = WakeTest.TRIES[run.try + 1]
@@ -184,41 +152,6 @@ end
 ---------------------------------------------------------------------------
 -- Sleeping
 ---------------------------------------------------------------------------
-
-local function writeTo(path, s)
-    local f = io.open(path, "w")
-    if not f then return false end
-    f:setvbuf("no") -- a buffer would try a refused write a second time
-    local ok = f:write(s)
-    f:close()
-    return ok and true or false
-end
-
--- An alarm that was read back, or no sleep at all.
-local function alarm(seconds)
-    for _i, name in ipairs{ "rtc0", "rtc1" } do
-        local path = WakeTest.RTC .. name .. "/wakealarm"
-        writeTo(path, "0")
-        if writeTo(path, "+" .. seconds) then
-            local f = io.open(path, "r")
-            local set = f and f:read("*n")
-            if f then f:close() end
-            if set then return path end
-        end
-    end
-end
-
--- Returns seconds asleep, or nil when the kernel refused.
-local function sleep(seconds)
-    local path = alarm(seconds)
-    if not path then return nil, "no alarm" end
-    local boot, mono = time.boottime_or_realtime_coarse(), time.monotonic()
-    local ok = writeTo(WakeTest.STATE, "mem")
-    local slept = time.to_s((time.boottime_or_realtime_coarse() - boot) - (time.monotonic() - mono))
-    writeTo(path, "0")
-    if not ok then return nil, "refused" end
-    return slept
-end
 
 local finish, night
 
@@ -330,7 +263,7 @@ function finish(why)
     UIManager:unschedule(start)
     Device.wakeup_mgr:removeTasks(nil, WakeTest.theirsDone)
     switchesBack()
-    os.execute("iw phy " .. run.phy .. " wowlan disable >/dev/null 2>&1")
+    Nap.wakeOnWifi(false)
     say("%s", why)
     save()
     run = nil
@@ -344,15 +277,13 @@ function WakeTest.onLock(plugged)
     Measure.keep()
     run = { lines = {}, phase = "ours", at = os.time(), left = battery(), slept = 0, sleeps = 0, early = 0, hits = 0, refused = 0,
         kept = 0, try = 0, was = {} }
-    run.phy = output("iw phy"):match("Wiphy (%w+)") or "phy0"
     say("WAKE TEST %s", os.date("%Y-%m-%d %H:%M"))
     local ip = WakeTest.address()
     if plugged then finish("It was on the charger. Unplug it and start again."); return false end
     if not ip or not wifiUp() then finish("Wi-Fi wasn't connected. Connect it and start again."); return false end
-    os.execute("iw phy " .. run.phy .. " wowlan enable any >/dev/null 2>&1")
-    local set = output("iw phy " .. run.phy .. " wowlan show"):gsub("%s+", " ")
+    local on, set = Nap.wakeOnWifi(true)
     say("wowlan: %s", set)
-    if not set:find("any") then finish("STOPPED: wake on Wi-Fi can't be turned on"); return false end
+    if not on then finish("STOPPED: wake on Wi-Fi can't be turned on"); return false end
     say("battery %.0f mAh left", run.left or 0)
     local seen = {}
     for _i, key in ipairs{ "Wow", "WowEnable", "AdvPws" } do
