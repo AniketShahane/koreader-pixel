@@ -73,6 +73,52 @@ describe("gesturedetector module", function()
         end)
     end)
 
+    -- The kernel doesn't repeat an unchanged coordinate, and we forget the old ones on wakeup.
+    describe("second finger without a position", function()
+        local function detector()
+            return GestureDetector:new{
+                input = {
+                    main_finger_slot = 0,
+                    disable_double_tap = true,
+                    setTimeout = function() end,
+                    clearTimeout = function() end,
+                },
+                screen = {
+                    DEVICE_ROTATED_UPRIGHT = 0,
+                    scaleByDPI = function(_, value) return value end,
+                    getTouchRotation = function() return 0 end,
+                },
+                active_contacts = {},
+                contact_count = 0,
+                previous_tap = {},
+                clock_id = 0,
+                ges_swipe_interval = time.ms(900),
+                ges_two_finger_tap_duration = time.ms(300),
+            }
+        end
+
+        for _, missing in ipairs{ "x", "y" } do
+            for _, order in ipairs{ "after", "before" } do
+                it("should pan with the other finger: no " .. missing .. ", down " .. order, function()
+                    local gd = detector()
+                    local good = { slot = 0, id = 1, x = 100, y = 100, timev = time.s(1) }
+                    local bad = { slot = 1, id = 2, x = 300, y = 300, timev = time.s(1) }
+                    bad[missing] = nil
+                    gd:feedEvent(order == "after" and { good } or { bad })
+                    gd:feedEvent(order == "after" and { bad } or { good })
+                    good.x, good.timev = 200, time.s(1) + time.ms(50)
+                    local gestures = gd:feedEvent{ good }
+                    assert.are.equal("pan", gestures[1].ges)
+                    good.id, good.timev = -1, time.s(1) + time.ms(80)
+                    assert.are.equal("swipe", gd:feedEvent{ good }[1].ges)
+                    bad.id = -1
+                    assert.are.equal(0, #gd:feedEvent{ bad })
+                    assert.are.equal(0, gd.contact_count)
+                end)
+            end
+        end
+    end)
+
     describe("adjustGesCoordinate", function()
         local function adjustTest(ges_type, direction, rotation_mode)
             local ges = {
