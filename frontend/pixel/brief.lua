@@ -597,8 +597,14 @@ function Brief.refresh(changed)
     for _, s in ipairs(Brief.ATTEMPTS) do UIManager:scheduleIn(s, attempt) end
 end
 
+--- Wi-Fi came later than the last try.
+function Brief.onNetworkConnected()
+    if on_change then require("ui/uimanager"):scheduleIn(1, attempt) end
+end
+
 --- Going to sleep: nothing may be left running.
 function Brief.stop()
+    on_change = nil
     require("ui/uimanager"):unschedule(attempt)
     Brief.forgetOld()
 end
