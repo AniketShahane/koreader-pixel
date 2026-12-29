@@ -215,7 +215,7 @@ local function settings()
     return table.concat(out, ", ")
 end
 
-local function facts(now)
+local function facts(now, level)
     local ma, left = Measure.battery()
     local feed = Brief.cache():readSetting("feed") or {}
     local function ago(t) return t and string.format("%.1f h ago", (now - t) / 3600) or "never" end
@@ -224,7 +224,7 @@ local function facts(now)
         "build: " .. util.trim(read("pixel-build")) .. ", KOReader " .. util.trim(read("git-rev")),
         "model: " .. tostring(Device.model) .. ", firmware: " .. output("head -n 1 /etc/prettyversion.txt"),
         "uptime: " .. output("cut -d. -f1 /proc/uptime") .. " s",
-        string.format("battery: %s%%, %s mAh, %s mA now", tostring(require("pixel/glance").battery()),
+        string.format("battery: %s%%, %s mAh, %s mA now", tostring(level or "?"),
             left and string.format("%.0f", left) or "?", ma and string.format("%.0f", ma) or "?"),
         "storage: " .. output("df -h /mnt/us | tail -n 1 | awk '{print $3\" used, \"$4\" free\"}'"),
         "memory: " .. output("grep MemAvailable /proc/meminfo"):gsub("%s+", " "),
@@ -235,11 +235,12 @@ local function facts(now)
 end
 
 --- The whole report. Every part is made of things that may go out.
-function Logs.report(now)
+-- `level` is the battery in percent: the background process that calls this can't ask for it.
+function Logs.report(now, level)
     local crash = read(DataStorage:getDataDir() .. "/crash.log", 500000)
     local parts = {}
     local function add(title, text) table.insert(parts, "## " .. title .. "\n" .. (text ~= "" and text or "nothing")) end
-    add("Kindle", facts(now))
+    add("Kindle", facts(now, level))
     add("Problems", Logs.problems(crash))
     add("Last crashes", Logs.crashes(crash))
     add("Newest measurement", Logs.mask(read(Measure.file(), 20000)))
@@ -271,11 +272,11 @@ function Logs.send(done)
     done = done or function() end
     local url = Brief.feedUrl()
     if Logs.pid or not url then return done(false) end
-    local now, measured = os.time(), measuredAt()
+    local now, measured, level = os.time(), measuredAt(), require("pixel/glance").battery()
     Logs.pid = Brief.run(function()
         local key = url:match("[?&]key=(%w+)")
         local ok, code, body = pcall(require("pixel/secure").post, (url:gsub("%?.*", "")),
-            require("rapidjson").encode({ key = key, v = 2, log = Logs.report(now) }))
+            require("rapidjson").encode({ key = key, v = 2, log = Logs.report(now, level) }))
         -- (a crash could quote the key)
         if not ok then return { error = "failed" } end
         local fine, said = pcall(require("rapidjson").decode, code == 200 and body or "")
@@ -292,7 +293,7 @@ function Logs.send(done)
             G_reader_settings:saveSetting("pixel_logs_at", now)
             G_reader_settings:saveSetting("pixel_logs_measured", measured)
             G_reader_settings:delSetting("pixel_logs_fails")
-        else
+        elseif res.error ~= "soon" then -- (that one means the last report is minutes old)
             G_reader_settings:saveSetting("pixel_logs_fails", (G_reader_settings:readSetting("pixel_logs_fails") or 0) + 1)
             logger.warn("Pixel/Logs: not sent:", res.error or "no answer")
         end

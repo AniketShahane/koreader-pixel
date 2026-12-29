@@ -140,12 +140,22 @@ function Contact:new(o)
     return o
 end
 
-function GestureDetector:newContact(slot)
+local function hasPosition(tev)
+    return tev ~= nil and tev.x ~= nil and tev.y ~= nil
+end
+
+function GestureDetector:newContact(slot, tev)
     -- Check if this new contact might be part of a two finger gesture,
     -- by checking if the current slot is one of the two main slots, and the other is active.
     local buddy_slot = slot == self.input.main_finger_slot and self.input.main_finger_slot + 1 or
                        slot == self.input.main_finger_slot + 1 and self.input.main_finger_slot
-    local buddy_contact = buddy_slot and self:getContact(buddy_slot)
+    -- NOTE: The kernel doesn't repeat a coordinate that hasn't changed since the last time it reported that slot,
+    --       and we forget all of them in Input:resetState (e.g., on wakeup). So a second finger may come without its x or y.
+    --       Such a contact stays in initialState and can't be part of a gesture: computing one with it would crash.
+    local buddy_contact = buddy_slot and hasPosition(tev) and self:getContact(buddy_slot) or nil
+    if buddy_contact and not hasPosition(buddy_contact.current_tev) then
+        buddy_contact = nil
+    end
 
     self.active_contacts[slot] = Contact:new{
         state = Contact.initialState, -- Current state function
@@ -231,7 +241,7 @@ function GestureDetector:feedEvent(tevs)
         local slot = tev.slot
         local contact = self:getContact(slot)
         if not contact then
-            contact = self:newContact(slot)
+            contact = self:newContact(slot, tev)
             -- NOTE: tev is actually a simple reference to Input's self.ev_slots[slot],
             --       which means a Contact's current_tev doesn't actually point to the *previous*
             --       input frame for a given slot, but always points to the *current* input frame for that slot!
