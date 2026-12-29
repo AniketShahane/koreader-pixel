@@ -39,7 +39,8 @@ local Brief = {
     MAX_NEEDS = 10,         -- what the phone sends at most
     KEEP = 24 * 3600,       -- a message is forgotten after a day, here too
     PHONE_QUIET = 26 * 3600, -- the phone reports at least once a day; longer means it stopped
-    ATTEMPTS = { 1, 4, 8, 15, 25, 45 }, -- seconds after waking; Wi-Fi takes a while
+    FIRST = 1, AGAIN = 2,  -- seconds after waking for the first try, and between tries:
+    TRY_FOR = 60,          -- Wi-Fi takes a while to come back, and says it's there too early
 }
 
 local store
@@ -552,16 +553,31 @@ end
 
 local on_change
 local attempt
+local try_until = 0
+local function again()
+    if os.time() < try_until then require("ui/uimanager"):scheduleIn(Brief.AGAIN, attempt) end
+end
+
+-- What is on the page: without the times that move at every fetch.
+local function shown()
+    local f = cache():readSetting("feed") or {}
+    local now = os.time()
+    -- (old data says so on the page; so does a silent phone)
+    local old, quiet = now - (f.at or 0) > 15 * 60, now - (f.phone_at or now) > Brief.PHONE_QUIET
+    return { f.needs, f.events, f.read, f.waiting, f.locked, cache():readSetting("weather"), old, quiet }
+end
+
 function attempt()
-    if Brief.busy or not Brief.online() then return end
+    if Brief.busy or not Brief.online() then return again() end
     local urls = Brief.due(os.time())
     if not urls then return end
     Brief.busy = true
     Brief.background(urls, function(res)
         Brief.busy = false
-        if Brief.accept(res, os.time()) and on_change then on_change() end
-        -- Everything arrived: the later tries aren't needed, and one would ask again
-        if not Brief.due(os.time()) then require("ui/uimanager"):unschedule(attempt) end
+        if os.time() < try_until then res.feed_error, res.weather_error = nil, nil end -- it will be tried again
+        local before = shown()
+        if Brief.accept(res, os.time()) and on_change and not util.tableEquals(before, shown()) then on_change() end
+        if Brief.due(os.time()) then again() end
     end)
 end
 
@@ -588,13 +604,19 @@ function Brief.fetchFeed(connect, done)
     end)
 end
 
---- After waking: try a few times while Wi-Fi reconnects. `changed` is called on new data.
+--- After waking: try until Wi-Fi is back. `changed` is called when there's something new to show.
 function Brief.refresh(changed)
     local UIManager = require("ui/uimanager")
     on_change = changed
     Brief.forgetOld()
     UIManager:unschedule(attempt)
-    for _, s in ipairs(Brief.ATTEMPTS) do UIManager:scheduleIn(s, attempt) end
+    try_until = os.time() + Brief.TRY_FOR
+    UIManager:scheduleIn(Brief.FIRST, attempt)
+end
+
+--- The dashboard is still open a minute later: anything new? Only while Wi-Fi is on anyway.
+function Brief.stillOpen()
+    if on_change and os.time() >= try_until and not Brief.busy then attempt() end
 end
 
 --- Wi-Fi came later than the last try.
@@ -604,7 +626,7 @@ end
 
 --- Going to sleep: nothing may be left running.
 function Brief.stop()
-    on_change = nil
+    on_change, try_until = nil, 0
     require("ui/uimanager"):unschedule(attempt)
     Brief.forgetOld()
 end

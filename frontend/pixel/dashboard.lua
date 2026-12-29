@@ -162,6 +162,7 @@ function Dashboard:init()
     self.tick = function()
         UIManager:setDirty(self, "ui")
         self:scheduleTick()
+        Brief.stillOpen()
     end
     self:gatherBook()
 end

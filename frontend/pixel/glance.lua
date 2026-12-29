@@ -3,7 +3,7 @@ One line on the locked screen: how much is new, how much needs you, how many eve
 left today and when the next one starts, the Kindle's battery, and when the messages were
 checked. Numbers only, since anyone can see it.
 
-    [2 NEW]  (bell) 3  (calendar) 2, NEXT 11:00      (battery) 81%  AT 9:42
+    [2 NEW]  (bell) 3  (calendar) 2, NEXT 11:00      (battery) 81%  CHECKED 9:42
 
 * When you lock the Kindle it asks the relay once: Wi-Fi stays up for about a minute.
 * Asleep it can't be reached: its Wi-Fi is off. So in the daytime it wakes itself 5 minutes
@@ -74,7 +74,7 @@ end
 -- The words
 ---------------------------------------------------------------------------
 
---- { new = "2 NEW" or nil, needs = 3, events = 1, next = "11:00" or nil, at = "AT 9:42" }, and
+--- { new = "2 NEW" or nil, needs = 3, events = 1, next = "11:00" or nil, at = "CHECKED 9:42" }, and
 -- instead of the numbers note = "ALL QUIET" when there's nothing to count.
 function Glance.words(now)
     local needs, Dashboard = Brief.needs(now), require("pixel/dashboard")
@@ -90,9 +90,9 @@ function Glance.words(now)
     elseif w.needs == 0 and w.events == 0 then w.note = "ALL QUIET" end
     local at = needs.at
     local clock = Dashboard.clock(at)
-    if os.date("%Y%j", at) ~= os.date("%Y%j", now) then clock = os.date("%a", at):upper() .. " " .. clock end
+    if os.date("%Y%j", at) ~= os.date("%Y%j", now) then clock = os.date("%a", at):upper() end
     w.new = new > 0 and new .. " NEW" or nil
-    w.at = Glance.isLive(now) and "LIVE" or "AT " .. clock
+    w.at = Glance.isLive(now) and "LIVE" or "CHECKED " .. clock
     return w
 end
 
