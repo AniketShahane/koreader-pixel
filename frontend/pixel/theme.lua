@@ -109,6 +109,8 @@ function Theme.install()
         Theme.active = true
         local ok2, err2 = pcall(function() require("pixel/transition").install() end)
         if not ok2 then require("logger").err("Pixel transitions failed to install:", err2) end
+        local ok3, err3 = pcall(function() require("pixel/watch").install() end)
+        if not ok3 then require("logger").err("Pixel counting failed to install:", err3) end
     else
         -- Never let a theme bug stop KOReader from starting.
         require("logger").err("Pixel theme failed to install:", err)

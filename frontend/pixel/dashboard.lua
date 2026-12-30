@@ -41,6 +41,7 @@ local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local Theme = require("pixel/theme")
 local UIManager = require("ui/uimanager")
+local Watch = require("pixel/watch")
 local logger = require("logger")
 local Screen = Device.screen
 
@@ -324,6 +325,12 @@ function Dashboard:paintTo(bb, x, y)
     if not ok then
         logger.warn("Pixel dashboard:", err)
         self.targets = {} -- a tap anywhere still leads to the book
+        if not self.failed then Watch.count("dash_failed") end
+        self.failed = true
+    end
+    if self.woken then
+        Watch.took("dash_time", Watch.since(self.woken))
+        self.woken = nil
     end
 end
 
@@ -821,6 +828,7 @@ end
 function Dashboard.onWake(ui)
     if not (Theme.active and Brief.enabled()) then return end
     if ui.tearing_down then return end
+    local woken = Watch.now()
     local old = Dashboard.instance
     if old then UIManager:close(old) end
     -- Made for portrait, like the sleep screen; the book's rotation comes back on closing
@@ -832,10 +840,13 @@ function Dashboard.onWake(ui)
     local ok, dash = pcall(Dashboard.new, Dashboard, { ui = ui, rotation = rotation })
     if not ok then
         logger.warn("Pixel dashboard:", dash)
+        Watch.count("dash_failed")
         if rotation then Screen:setRotationMode(rotation) end
         return
     end
     Dashboard.instance = dash
+    dash.woken = woken
+    Watch.count("dash")
     UIManager:show(dash)
     Brief.markSeen()
     Brief.refresh(function()

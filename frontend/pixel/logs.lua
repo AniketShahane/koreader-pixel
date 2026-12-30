@@ -7,7 +7,7 @@ once a day, sent to the relay in your own Google account, which keeps it in your
   never wakes the Kindle, and stops when you lock it.
 * Once a day, and sooner when a measurement has finished since.
 * It sends only what is on a list (see "What may go out"): numbers, places in our code, and
-  reasons we know. Never messages, events, book names, page or network addresses, or keys.
+  reasons we know. What went wrong without an error is counted by pixel/watch.lua. Never messages, events, book names, page or network addresses, or keys.
 ]]
 
 local Brief = require("pixel/brief")
@@ -17,6 +17,7 @@ local Measure = require("pixel/measure")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local util = require("util")
+local Watch = require("pixel/watch")
 
 local Logs = {
     EVERY = 20 * 3600,         -- seconds between reports
@@ -76,6 +77,12 @@ local REASONS = {
     "network is unreachable", "host or service not provided", "temporary failure in name resolution", "too many redirects",
     "unexpected address", "no trusted certificates", "certificate verify failed", "wantread", "closed", "cut short",
     "bad result", "cancelled", "no space left", "folder not found or not shared", "folder not shared", "too long",
+    "not a link", "can't open this kind", "too big", "sent a web page instead of the file", "isn't a web page or a book",
+    "couldn't open the link", "couldn't build the epub", "can't load the epub builder", "can't write", "share link leads nowhere",
+    "redirect without location", "no folder set", "the book folder isn't there", "bad reply from drive",
+    -- Claude
+    "key was not accepted", "isn't allowed to use that model", "model isn't available", "too many requests",
+    "claude is busy", "declined to explain", "sent an empty answer", "answer couldn't be read", "claude had a problem",
 }
 local ANSWERS = { failed = true, key = true, needs = true, size = true, soon = true, drive = true, shared = true, old = true }
 -- Lua's own messages. The names in them are names in our code.
@@ -229,7 +236,6 @@ local function facts(now, level)
         "storage: " .. output("df -h /mnt/us | tail -n 1 | awk '{print $3\" used, \"$4\" free\"}'"),
         "memory: " .. output("grep MemAvailable /proc/meminfo"):gsub("%s+", " "),
         "feed: " .. ago(feed.at) .. ", phone: " .. ago(feed.phone_at) .. string.format(", %d messages it can't open", feed.locked or 0),
-        "book sync: " .. ago(require("pixel/drive").last_sync),
         "settings: " .. settings(),
     }, "\n")
 end
@@ -240,7 +246,15 @@ function Logs.report(now, level)
     local crash = read(DataStorage:getDataDir() .. "/crash.log", 500000)
     local parts = {}
     local function add(title, text) table.insert(parts, "## " .. title .. "\n" .. (text ~= "" and text or "nothing")) end
+    -- (one part that fails may not cost the others)
+    local function try(title, f, ...)
+        local ok, text = pcall(f, ...)
+        add(title, ok and text or luaError(tostring(text)) or "failed")
+    end
     add("Kindle", facts(now, level))
+    try("Drive folder", Watch.reportDrive, now, safeTail)
+    try("Library", Watch.reportLibrary)
+    try("Day by day", Watch.report)
     add("Problems", Logs.problems(crash))
     add("Last crashes", Logs.crashes(crash))
     add("Newest measurement", Logs.mask(read(Measure.file(), 20000)))
