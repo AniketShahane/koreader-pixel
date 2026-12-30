@@ -34,7 +34,7 @@ Still, keep the address to yourself: a stranger who knows it could use up your a
   keeps track of what you've read; nothing is written to the doc. Changes arrive within an hour.
   Without a list, or when all of it is read, they come from the sites in `READS` at the top of `Code.gs`. Any RSS feed works; add its
   address to `urlFetchWhitelist` in `appsscript.json`.
-- **Kindle logs:** once a day the Kindle leaves a report in the private folder "Kindle logs" in your Drive: battery,
+- **Kindle logs:** once a day the Kindle leaves a report in the private folder "Kindle logs" in your Drive: battery, counts of what was slow, missing or looked wrong,
   Wi-Fi, and places in the code where something failed. Only things on a fixed list are sent, so no messages, events,
   book names, addresses or keys. The newest 14 stay. The script can only touch files it made, and before and after
   saving it checks that only you can open them: if you ever share the folder, it saves nothing more.

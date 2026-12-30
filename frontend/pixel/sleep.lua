@@ -26,6 +26,7 @@ local Paint = require("pixel/paint")
 local RenderImage = require("ui/renderimage")
 local TextWidget = require("ui/widget/textwidget")
 local Theme = require("pixel/theme")
+local Watch = require("pixel/watch")
 local Widget = require("ui/widget/widget")
 local logger = require("logger")
 local Screen = require("device").screen
@@ -55,6 +56,9 @@ function SleepScreen:init()
     self.height = self.height or Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.height }
     self.f = self.width / DESIGN_W
+    local began = Watch.now()
+    Watch.count("sleep_screens")
+    if not self.image then Watch.count("sleep_no_cover") end
     local ok, err = pcall(self.gather, self)
     if not ok then logger.warn("Pixel sleep screen:", err) end
     local ok2, dots = pcall(self.halftone, self)
@@ -65,6 +69,7 @@ function SleepScreen:init()
         self.image:free()
         self.image = nil
     end
+    self.began = began
 end
 
 -- The dashboard shows this cover too, right after waking. A small copy now saves
@@ -183,6 +188,12 @@ local function text(str, fc, color, max_width)
 end
 
 function SleepScreen:paintTo(bb, x, y)
+    self:paintAll(bb, x, y)
+    if self.began then Watch.took("sleep_time", Watch.since(self.began)) end
+    self.began = nil
+end
+
+function SleepScreen:paintAll(bb, x, y)
     local W, H, f = self.width, self.height, self.f
     local function P(n) return math.max(1, math.floor(n * f + 0.5)) end
     bb:paintRect(x, y, W, H, Theme.paper)

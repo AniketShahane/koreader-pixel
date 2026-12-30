@@ -20,6 +20,7 @@ local LuaSettings = require("luasettings")
 local NetworkMgr = require("ui/network/manager")
 local Theme = require("pixel/theme")
 local Trapper = require("ui/trapper")
+local Watch = require("pixel/watch")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
@@ -142,6 +143,15 @@ function Pixel:initReader()
         })
     end
 
+    if ui.dictionary and ui.dictionary.showDict then
+        local orig_show = ui.dictionary.showDict
+        ui.dictionary.showDict = function(this, word, results, ...)
+            Watch.count("dictionary")
+            if type(results) ~= "table" or not results[1] or results[1].no_result then Watch.count("dictionary_nothing") end
+            return orig_show(this, word, results, ...)
+        end
+    end
+
     local config = ui.config
     if config and ui.rolling then -- reflowable books (EPUB, FB2, TXT…); PDFs keep the stock panel
         -- Stock KOReader opens the bottom panel together with the top menu.
@@ -261,22 +271,31 @@ end
 -- library and the reader have a Pixel instance; the Drive module keeps one
 -- shared state, and its own gap check stops double syncs.
 function Pixel:onResume()
+    Watch.onUnlock()
     require("pixel/glance").onUnlock()
     require("pixel/drive").onResume()
 end
 
-function Pixel:onCharging() require("pixel/glance").onCable(true) end
-function Pixel:onNotCharging() require("pixel/glance").onCable(false) end
+function Pixel:onCharging()
+    Watch.onCable()
+    require("pixel/glance").onCable(true)
+end
+function Pixel:onNotCharging()
+    Watch.onCable()
+    require("pixel/glance").onCable(false)
+end
 
 function Pixel:onSuspend()
     require("pixel/drive").onSuspend()
     require("pixel/brief").stop()
     require("pixel/glance").onLock()
     require("pixel/logs").onLock()
+    Watch.onLock() -- last: it saves what the others counted
 end
 
 -- The sleep screen is going away: the dashboard comes first, then the book.
 function Pixel:onOutOfScreenSaver()
+    Watch.onUnlock()
     require("pixel/glance").onUnlock()
     require("pixel/dashboard").onWake(self.ui)
     require("pixel/logs").onUnlock()
@@ -287,7 +306,12 @@ function Pixel:onNetworkConnected()
     require("pixel/brief").onNetworkConnected()
 end
 
+-- A book is about to open; the time ends in onReaderReady, in the reader's own instance.
+function Pixel:onShowingReader() Watch.opening = Watch.now() end
+
 function Pixel:onReaderReady()
+    if Watch.opening then Watch.took("open_book", Watch.since(Watch.opening)) end
+    Watch.opening = nil
     local ui = self.ui
     if not (Theme.active and ui and ui.rolling and ui.font and ui.doc_settings) then return end
     if ui.doc_settings:isTrue("pixel_font_space_done") then return end
@@ -331,7 +355,9 @@ function Pixel:fetch(dialog, req)
         dialog:setLoading(req.word)
     end
     local cached = Cache.get(req)
+    Watch.count("explain")
     if cached then
+        Watch.count("explain_saved")
         dialog:setResult(cached)
         return
     end
@@ -354,9 +380,12 @@ function Pixel:fetch(dialog, req)
     NetworkMgr:runWhenOnline(function()
         if dialog.closed then return end
         Trapper:wrap(function()
+            local began = Watch.now()
             local result, err = Claude.explain(req, dialog)
             dialog.dismiss_callback = nil
             if err == "cancelled" or dialog.closed then return end
+            Watch.took("explain_time", Watch.since(began))
+            if not result then Watch.count("explain_failed") end
             if result then
                 Cache.put(req, result)
                 dialog:setResult(result)
@@ -793,7 +822,7 @@ function Pixel:addToMainMenu(menu_items)
                             local at = G_reader_settings:readSetting("pixel_logs_at")
                             return at and T(_("Send logs to Claude: last %1"), os.date("%a %H:%M", at)) or _("Send logs to Claude")
                         end,
-                        help_text = _("Once a day, a little after you press power, this Kindle sends battery use, Wi-Fi behaviour and errors to a private folder in your Google Drive, where Claude can read them. Never messages, events, book names, addresses or keys."),
+                        help_text = _("Once a day, a little after you press power, this Kindle sends battery use, Wi-Fi behaviour, errors, and counts of what was slow, missing or looked wrong to a private folder in your Google Drive, where Claude can read them. Never messages, events, book names, addresses or keys."),
                         enabled_func = function() return require("pixel/brief").feedUrl() ~= nil end,
                         checked_func = on("pixel_logs"),
                         callback = toggle("pixel_logs"),

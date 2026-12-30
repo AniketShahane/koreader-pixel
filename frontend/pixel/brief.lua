@@ -32,6 +32,7 @@ local logger = require("logger")
 local Reads = require("pixel/reads")
 local Secure = require("pixel/secure")
 local util = require("util")
+local Watch = require("pixel/watch")
 
 local Brief = {
     WEATHER_GAP = 60 * 60,  -- seconds between forecasts
@@ -300,7 +301,7 @@ function Brief.parseFeed(json, now)
     if not ok or type(d) ~= "table" or type(d.needs) ~= "table" then return nil end
     local feed = { at = num(d.at) or now, phone_at = num(d.phone_at), waiting = math.max(0, num(d.waiting) or 0),
         needs = {}, events = {}, locked = 0 }
-    local key = Brief.feedKey()
+    local key, broken = Brief.feedKey(), 0
     for _, m in ipairs(d.needs) do
         if type(m) == "table" and str(m.id):match("^[%w_%-]+$") and num(m.at) then
             local text = Secure.open(key, m.box, string.format("quiet-1|%s|%d", m.id, m.at))
@@ -310,13 +311,14 @@ function Brief.parseFeed(json, now)
             else
                 feed.locked = feed.locked + 1
             end
-        end
+        else broken = broken + 1 end
     end
     for _, e in ipairs(list(d.events)) do
         if type(e) == "table" and str(e.title) ~= "" and num(e.start) then
             table.insert(feed.events, { title = e.title, start = e.start, stop = num(e["end"]) or e.start, all_day = e.all_day == true })
-        end
+        else broken = broken + 1 end
     end
+    feed.broken = broken > 0 and broken or nil
     table.sort(feed.events, function(a, b) return a.start < b.start end)
     local a = d.read
     if type(a) == "table" and str(a.title) ~= "" and Reads.goodUrl(a.url) then
@@ -505,11 +507,13 @@ end
 function Brief.saveRead(article, done)
     local path = require("pixel/drive").linkPath(article.title)
     Brief.run(function()
-        local ok, more = require("pixel/drive").saveArticle(article.url, path)
+        local ok, more, notes = require("pixel/drive").saveArticle(article.url, path)
         -- (a link to a PDF gets another name)
-        return { ok = ok == true, path = ok and more or path, error = not ok and tostring(more) or nil }
+        return { ok = ok == true, path = ok and more or path, error = not ok and tostring(more) or nil, notes = ok and notes or nil }
     end, 180, function(res)
+        Watch.count(res.ok and "article_saved" or "article_failed")
         if res.ok then
+            Watch.article(require("pixel/driveledger").canon(res.path), res.notes)
             Reads.saved(article.url, res.path)
             require("pixel/defaultcover").rememberLink(res.path, article.url) -- its own process did, but not this one
         else logger.warn("Pixel/Brief: article not saved:", res.error) end
@@ -543,12 +547,49 @@ function Brief.accept(res, now)
         forgetDone()
         Brief.feed_got = now
         changed = true
+        Brief.noteFresh()
     elseif res.feed then logger.warn("Pixel/Brief: the feed's answer isn't one of ours; check its key") end
     if changed then save() end
     for k, v in pairs(res) do
         if k:match("_error$") then logger.warn("Pixel/Brief:", k, v) end
     end
     return changed
+end
+
+-- For the daily report: after waking, how long until Wi-Fi was there and until there was new data?
+local woken -- { at =, wifi =, fresh = } while the Kindle is awake
+function Brief.noteFresh()
+    if woken and not woken.fresh then
+        woken.fresh = true
+        Watch.took("fresh", Watch.since(woken.at))
+    end
+end
+
+local function noteWaking()
+    woken = { at = Watch.now() }
+    local now, feed = os.time(), cache():readSetting("feed")
+    if Brief.getPlace() and not Brief.weatherNow(now) then Watch.count("no_weather") end
+    -- (fetched moments ago: it won't be fetched again)
+    local got = Brief.feed_got
+    if got and now >= got and now - got < Brief.FEED_GAP then woken.fresh = true end
+    if not feed then return end
+    if feed.at and now >= feed.at then Watch.took("feed_age", now - feed.at) end
+    if feed.phone_at and now - feed.phone_at > Brief.PHONE_QUIET then Watch.count("phone_quiet") end
+    Watch.count("feed_sealed", feed.locked or 0)
+    Watch.count("feed_broken", feed.broken or 0)
+    local no_logo = 0
+    for _, m in ipairs(feed.needs) do
+        if str(m.icon) ~= "" and not require("pixel/glyphs").logo(m.icon) then no_logo = no_logo + 1 end
+    end
+    Watch.count("feed_no_logo", no_logo)
+end
+
+local function noteLocking()
+    if woken and not woken.fresh and Brief.feedUrl() and Watch.since(woken.at) >= 20 then
+        Watch.count("stale")
+        if not woken.wifi then Watch.count("stale_no_wifi") end
+    end
+    woken = nil
 end
 
 local on_change
@@ -569,6 +610,10 @@ end
 
 function attempt()
     if Brief.busy or not Brief.online() then return again() end
+    if woken and not woken.wifi then
+        woken.wifi = true
+        Watch.took("wifi_back", Watch.since(woken.at))
+    end
     local urls = Brief.due(os.time())
     if not urls then return end
     Brief.busy = true
@@ -608,6 +653,7 @@ end
 function Brief.refresh(changed)
     local UIManager = require("ui/uimanager")
     on_change = changed
+    pcall(noteWaking)
     Brief.forgetOld()
     UIManager:unschedule(attempt)
     try_until = os.time() + Brief.TRY_FOR
@@ -627,6 +673,7 @@ end
 --- Going to sleep: nothing may be left running.
 function Brief.stop()
     on_change, try_until = nil, 0
+    pcall(noteLocking)
     require("ui/uimanager"):unschedule(attempt)
     Brief.forgetOld()
 end

@@ -149,7 +149,7 @@ function ReaderChrome.paintFooter(footer, bb, x, y)
     end
     bb:paintRect(x, y0, W, H, Theme.paper)
     local ok, page, total, ch_count, ch_at, minutes = pcall(footerData, ui)
-    if not ok then return end
+    if not ok then return require("pixel/watch").count("footer_failed") end
     local pad = px(20)
     local face = Theme.face("vt", 20)
     local left = label(string.format("PG %d/%d", page, total), face)

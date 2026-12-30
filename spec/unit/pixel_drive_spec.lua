@@ -262,4 +262,90 @@ describe("Pixel Drive sync ledger", function()
         home = root .. "/nowhere"
         assert.is_nil(Drive.sync())
     end)
+
+    describe("saved links", function()
+        local orig_request
+        local answers, asked
+
+        before_each(function()
+            local http = require("socket.http")
+            orig_request = http.request
+            asked = {}
+            http.request = function(req)
+                table.insert(asked, req.url)
+                local a = answers[req.url]
+                if not a then return nil, "network unreachable" end
+                if a.body then req.sink(a.body) end
+                return 1, a.code or 200, a.headers or {}
+            end
+        end)
+
+        after_each(function() require("socket.http").request = orig_request end)
+
+        it("are a link alone, or the file's title and a link", function()
+            local url = "https://share.google/abc"
+            local name = "How to think in writing - by Henrik Karlsson"
+            assert.are.same(url, Drive.parseLink(url, name))
+            assert.are.same(url, Drive.parseLink("\239\187\191" .. url .. "\n", name))
+            assert.are.same(url, Drive.parseLink(name .. " " .. url, name))
+            assert.are.same(url, Drive.parseLink(name .. "\n\n" .. url .. "\n", name))
+            assert.are.same(url, Drive.parseLink("What's next? A guide: " .. url, "Whats next_ A guide"))
+            assert.are.same(url, Drive.parseLink(name .. ", continued " .. url, name .. "..."))
+        end)
+
+        it("aren't notes that mention a link", function()
+            local url = "https://example.com/a"
+            assert.is_nil(Drive.parseLink("Remember to read this " .. url, "Shopping"))
+            assert.is_nil(Drive.parseLink("Shopping list: milk, and see " .. url, "Shopping"))
+            assert.is_nil(Drive.parseLink("Shopping " .. url .. " and milk", "Shopping"))
+            assert.is_nil(Drive.parseLink("Shopping " .. url .. " " .. url, "Shopping"))
+            assert.is_nil(Drive.parseLink("Remember this " .. url, ""))
+            assert.is_nil(Drive.parseLink("Remember this " .. url))
+            assert.is_nil(Drive.parseLink("Shopping", "Shopping"))
+        end)
+
+        it("follow Google's share links to the page", function()
+            answers = {
+                ["https://share.google/abc"] = { code = 302, headers = { location = "https://www.google.com/share.google?q=abc" } },
+                ["https://www.google.com/share.google?q=abc"] = { code = 301, headers = { location = "https://example.com/p/x" } },
+                ["https://share.google/page"] = { code = 200, body = "<html>" },
+            }
+            assert.are.same("https://example.com/p/x", Drive.resolveLink("https://share.google/abc"))
+            assert.are.same(2, #asked)
+            local url, err = Drive.resolveLink("https://share.google/page")
+            assert.is_nil(url)
+            assert.is_truthy(err)
+            assert.is_nil((Drive.resolveLink("https://share.google/gone")))
+            asked = {}
+            assert.are.same("https://example.com/share.google/x", Drive.resolveLink("https://example.com/share.google/x"))
+            assert.are.same("https://www.google.com/about", Drive.resolveLink("https://www.google.com/about"))
+            assert.are.same({}, asked)
+        end)
+
+        it("arrive as articles, with the page's own address", function()
+            local name = "How to think in writing - by Henrik Karlsson"
+            local function onDrive(id, text)
+                answers["https://drive.usercontent.google.com/download?id=" .. id .. "&export=download&confirm=t"] = { body = text }
+            end
+            answers = { ["https://share.google/abc"] = { code = 302, headers = { location = "https://example.com/p/x" } } }
+            onDrive("id-l", name .. " https://share.google/abc")
+            onDrive("id-n", "Milk, and see https://example.com/a")
+            onDrive("id-g", "Gone https://share.google/gone")
+            drive = { { id = "id-l", name = name }, { id = "id-n", name = "Shopping" }, { id = "id-g", name = "Gone" } }
+            local saved = {}
+            Drive.saveArticle = function(url, path)
+                table.insert(saved, url)
+                write(path, "article")
+                return true
+            end
+            local res = sync()
+            assert.are.same({ "https://example.com/p/x" }, saved)
+            assert.are.same({ name .. ".epub" }, res.added)
+            assert.are.same(1, res.others)
+            assert.is_truthy(res.failed["Gone"])
+            assert.is_true(exists(name .. ".epub"))
+            assert.are.same({}, sync().added)
+            assert.are.same(1, #saved)
+        end)
+    end)
 end)

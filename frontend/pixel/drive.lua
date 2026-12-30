@@ -27,6 +27,7 @@ local http = require("socket.http")
 local ltn12 = require("ltn12")
 local socket = require("socket")
 local socketutil = require("socketutil")
+local Watch = require("pixel/watch")
 require("ssl.https")
 
 local Drive = {}
@@ -139,8 +140,9 @@ end
 Drive.fetch = getFollow -- also used by the dashboard (pixel/brief.lua)
 
 --- List the folder. Returns { {id=, name=, size=}, ... } or nil, err.
+-- The list also has folders = and nameless =: how many entries were passed over.
 function Drive.list(folder_id, key)
-    local files = {}
+    local files = { folders = 0, nameless = 0 }
     if key then
         local q = urlencode("'" .. folder_id .. "' in parents and trashed = false")
         local page
@@ -159,7 +161,7 @@ function Drive.list(folder_id, key)
                 if f.mimeType ~= "application/vnd.google-apps.folder" then
                     table.insert(files, { id = f.id, name = f.name, size = tonumber(f.size),
                         mime = f.mimeType, google = GOOGLE_MIME_KIND[f.mimeType] })
-                end
+                else files.folders = files.folders + 1 end
             end
             page = data.nextPageToken
         until not page
@@ -188,7 +190,8 @@ function Drive.list(folder_id, key)
             local google = chunk:match("docs%.google%.com/(%a+)/d/")
             table.insert(files, { id = s.id, name = util.trim(htmlUnescape(name)),
                 google = google and Drive.GOOGLE_EXPORTS[google] and google or nil })
-        end
+        elseif is_folder then files.folders = files.folders + 1
+        else files.nameless = files.nameless + 1 end
     end
     if #files == 0 and body:find("ServiceLogin", 1, true) then
         return nil, "folder not shared (set it to Anyone with the link)"
@@ -310,12 +313,52 @@ function Drive.mayBeLink(f)
     return true
 end
 
--- The URL in a link file's text, or nil.
-function Drive.parseLink(content)
+-- Only what identifies a title: file names lose some punctuation and may be cut.
+local function squash(str)
+    return (str:lower():gsub("%.%.%.$", ""):gsub("[%s%p]+", ""))
+end
+
+-- The URL in a link file's text, or nil. The text is just the link or, as some
+-- Android apps share it, the page's title and then the link. The file is named
+-- after that title (`name`), which tells it from a note that mentions a link.
+function Drive.parseLink(content, name)
     if type(content) ~= "string" then return nil end
     local text = util.trim(content:gsub("^\239\187\191", "")) -- strip a UTF-8 BOM
     local url = text:match("^(https?://%S+)$")
-    return url
+    if url or not name then return url end
+    local title
+    title, url = text:match("^(.-)%s+(https?://%S+)$")
+    if not title or title:find("https?://") then return nil end
+    title, name = squash(title), squash(name)
+    if name == "" then return nil end
+    if title == name or (#name >= 20 and title:sub(1, #name) == name) then return url end
+    return nil
+end
+
+-- Google's share links (share.google/…) only point at the page. Follow them, so
+-- that the page's own address is what's saved: its images and its cover need it.
+-- Returns the address (other links as they are), or nil and an error.
+function Drive.resolveLink(url)
+    for _ = 1, 6 do
+        local host = (url:match("^%a+://([^/?#:]+)") or ""):lower()
+        if host ~= "share.google" and host ~= "google.com" and host ~= "www.google.com" then return url end
+        if host ~= "share.google" and not url:match("^%a+://[^/]+/share%.google") then return url end
+        socketutil:set_timeout(15, 60)
+        local code, headers = socket.skip(1, http.request{
+            url = url,
+            method = "GET",
+            redirect = false,
+            headers = { ["user-agent"] = "KOReader-Pixel" },
+            sink = function() return 1 end,
+        })
+        socketutil:reset_timeout()
+        if headers == nil then return nil, tostring(code or "network unreachable") end
+        local loc = code >= 300 and code < 400 and (headers.location or headers.Location)
+        if not loc then return nil, "the share link leads nowhere (" .. tostring(code) .. ")" end
+        if loc:sub(1, 1) == "/" then loc = url:match("^(https?://[^/]+)") .. loc end
+        url = loc
+    end
+    return nil, "too many redirects"
 end
 
 -- Read a small Drive file into memory (at most LINK_MAX_BYTES).
@@ -367,7 +410,25 @@ local function loadEpubBackend()
     return ok and backend or nil, not ok and tostring(backend) or nil
 end
 
--- Fetch a web page and save it at `path` (an .epub). Returns true or nil, err.
+--- How many words an EPUB we made has, or nil.
+function Drive.countWords(path)
+    local ok, words = pcall(function()
+        local arc = require("ffi/archiver").Reader:new()
+        if not arc:open(path) then return nil end
+        local html
+        for entry in arc:iterate() do
+            if entry.path == "OEBPS/content.html" then html = arc:extractToMemory(entry.path) break end
+        end
+        arc:close()
+        if not html then return nil end
+        html = html:gsub("<head.->.-</head>", " "):gsub("<style.->.-</style>", " "):gsub("<script.->.-</script>", " ")
+        return select(2, html:gsub("<[^>]*>", " "):gsub("%S+", ""))
+    end)
+    return ok and words or nil
+end
+
+-- Fetch a web page and save it at `path` (an .epub). Returns true or nil, err; after true
+-- come nil and what to know about it: { words =, no_pictures = } (see pixel/watch.lua).
 -- If the link points at a file KOReader opens (a PDF…), returns false and the
 -- path to save that file under instead.
 function Drive.saveArticle(url, path)
@@ -384,13 +445,17 @@ function Drive.saveArticle(url, path)
         local Trapper = require("ui/trapper")
         local orig_info, orig_confirm = Trapper.info, Trapper.confirm
         Trapper.info = function() return true end
-        Trapper.confirm = function() return true end
+        local no_pictures
+        Trapper.confirm = function(_, question)
+            no_pictures = tonumber(tostring(question):match("%d+")) or 1
+            return true
+        end
         local built_ok, built = pcall(backend.createEpub, backend, path, content, url, true, "", true, {}, {})
         Trapper.info, Trapper.confirm = orig_info, orig_confirm
         if not built_ok then return nil, tostring(built) end
         if not built then return nil, "couldn't build the EPUB" end
         require("pixel/defaultcover").rememberLink(path, url)
-        return true
+        return true, nil, { words = Drive.countWords(path), no_pictures = no_pictures }
     end
     -- A direct link to a document
     local ext = DocumentRegistry and DocumentRegistry:mimeToExt(content_type)
@@ -419,7 +484,9 @@ function Drive.sync()
     local files, err = Drive.list(folder, key)
     if not files then return nil, err end
     local res = { added = {}, skipped = 0, deleted = 0, failed = {}, others = 0, other_names = {},
-        not_link_ids = {}, changes = {}, seq = data.seq }
+        not_link_ids = {}, changes = {}, seq = data.seq,
+        -- for pixel/watch.lua: missing[drive id] = why it isn't here
+        listed = #files, folders = files.folders, nameless = files.nameless, missing = {}, copies = 0, notes = {} }
 
     local lib -- every book on the Kindle; only scanned when something is new or missing
     local function library()
@@ -503,7 +570,7 @@ function Drive.sync()
             logger.info("Pixel/Drive: dropped a copy of a book that is already here |", copy, path)
             os.remove(path)
             setHere(f, copy, url)
-            res.skipped = res.skipped + 1
+            res.skipped, res.copies = res.skipped + 1, res.copies + 1
             return
         end
         library():add(path, fileSize(path))
@@ -516,6 +583,7 @@ function Drive.sync()
         local path = target(name)
         if not isBook(path) and Drive.mayBeLink(f) and Drive.not_links[f.id] then
             res.others = res.others + 1
+            res.missing[f.id] = "not a link"
             table.insert(res.other_names, f.name)
         elseif not isBook(path) and Drive.mayBeLink(f) then
             local epub_name = name .. ".epub"
@@ -526,38 +594,46 @@ function Drive.sync()
                 local DefaultCover = require("pixel/defaultcover")
                 if here and here:match("%.epub$") and not DefaultCover.knownLink(here) then
                     local text = Drive.readSmall(f, key)
-                    DefaultCover.rememberLink(here, Drive.parseLink(text) or false,
+                    DefaultCover.rememberLink(here, Drive.parseLink(text, f.name) or false,
                         lfs.attributes(here, "modification"))
                 end
             else
                 local text, rerr = Drive.readSmall(f, key)
-                local url = Drive.parseLink(text)
+                local url, uerr = Drive.parseLink(text, f.name), nil
+                local is_link = url ~= nil
+                if url then url, uerr = Drive.resolveLink(url) end
                 local same -- the same link, saved to Drive under another name
                 for _, b in pairs(data.books) do
                     if url and b.url == url and b.state == "here" and fileSize(b.path) then same = b.path end
                 end
-                if not url then
+                if is_link and not url then
+                    logger.warn("Pixel/Drive: can't follow the link:", uerr, "|", f.name)
+                    res.failed[f.name], res.missing[f.id] = uerr, uerr or "failed"
+                elseif not url then
                     if rerr then logger.info("Pixel/Drive: not a link:", rerr, "|", f.name) end
                     if text or rerr == "too big" then table.insert(res.not_link_ids, f.id) end
                     res.others = res.others + 1
+                    res.missing[f.id] = rerr or "not a link"
                     table.insert(res.other_names, f.name)
                 elseif same then
                     setHere(f, same, url)
                     res.skipped = res.skipped + 1
                 elseif not deletedMeanwhile(f, epub_path) then
                     library() -- scan before the new file is there
-                    local ok, saved = Drive.saveArticle(url, epub_path)
+                    local ok, saved, notes = Drive.saveArticle(url, epub_path)
                     if ok then
                         saved = saved and Ledger.canon(saved) or epub_path
+                        res.notes[saved] = notes
                         arrived(f, saved, saved:match("([^/]+)$"), url)
                     else
                         logger.warn("Pixel/Drive: saving link failed:", saved, "|", f.name, url)
-                        res.failed[f.name] = saved
+                        res.failed[f.name], res.missing[f.id] = saved, saved or "failed"
                     end
                 end
             end
         elseif not isBook(path) then
             res.others = res.others + 1
+            res.missing[f.id] = "KOReader can't open this kind"
             table.insert(res.other_names, f.name)
         elseif not settled(f, { name }) and not deletedMeanwhile(f, path) then
             library()
@@ -566,7 +642,7 @@ function Drive.sync()
                 arrived(f, path, name)
             else
                 logger.warn("Pixel/Drive: download failed:", derr, "|", f.name)
-                res.failed[f.name] = derr
+                res.failed[f.name], res.missing[f.id] = derr, derr or "failed"
             end
         end
     end
@@ -574,8 +650,10 @@ function Drive.sync()
 end
 
 --- Back in the main process: remember what a sync found out.
-function Drive.finishSync(res)
+function Drive.finishSync(res, seconds)
     Drive.rememberNotLinks(res)
+    Watch.synced(res, seconds)
+    for path, notes in pairs(res.notes or {}) do Watch.article(path, notes) end
     local ok, err = pcall(Ledger.apply, res.changes, res.seq)
     if not ok then logger.warn("Pixel/Drive: can't update the ledger", err) end
 end
@@ -634,6 +712,7 @@ function Drive.syncInteractive(fm)
     NetworkMgr:runWhenOnline(function()
         Trapper:wrap(function()
             Drive.busy = true
+            local began = Watch.now()
             local wait = InfoMessage:new{ text = "SYNCING GOOGLE DRIVE…\n\nTap to cancel." }
             UIManager:show(wait)
             UIManager:forceRePaint()
@@ -659,7 +738,7 @@ function Drive.syncInteractive(fm)
             UIManager:close(wait)
             Drive.busy = false
             if res then
-                Drive.finishSync(res)
+                Drive.finishSync(res, Watch.since(began))
                 Drive.last_sync = os.time()
                 res.added = res.added or {}
                 res.failed = res.failed or {}
@@ -667,6 +746,7 @@ function Drive.syncInteractive(fm)
                 if fm and fm.file_chooser then fm.file_chooser:refreshPath() end
                 UIManager:show(InfoMessage:new{ text = summary(res), timeout = #res.added > 0 and 6 or 3 })
             elseif err ~= "cancelled" then
+                Watch.synced(nil)
                 UIManager:show(InfoMessage:new{ text = "Sync failed: " .. tostring(err) })
             end
         end)
@@ -736,11 +816,12 @@ function Drive.autoSync(why)
         Drive.busy = false
         if raw:sub(1, 1) ~= "R" then
             logger.warn("Pixel/Drive: automatic sync failed", raw:sub(2))
+            Watch.synced(nil)
             return
         end
         local ok, res = pcall(require("rapidjson").decode, raw:sub(2))
-        if not ok or type(res) ~= "table" then return end
-        Drive.finishSync(res)
+        if not ok or type(res) ~= "table" then return Watch.synced(nil) end
+        Drive.finishSync(res, os.time() - started)
         local added = res.added or {}
         if #added > 0 then
             Drive.refreshLibrary()

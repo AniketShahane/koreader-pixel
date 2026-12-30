@@ -129,8 +129,21 @@ local function siteOf(url)
     return (host:lower():gsub("^www%.", ""))
 end
 
+--- Substack names its pages "Title - by Author": returns both parts, or nil.
+function DefaultCover.splitByline(title)
+    for _, dash in ipairs({ " - ", " – ", " — " }) do
+        local i = title:find(dash .. "by ", 1, true)
+        if i then
+            local head, author = util.trim(title:sub(1, i - 1)), util.trim(title:sub(i + #dash + 3))
+            if head ~= "" and author ~= "" then return head, author end
+        end
+    end
+end
+
 -- "A Survival Guide to a PhD | Andrej Karpathy blog" -> "A Survival Guide to a PhD"
 local function articleTitle(title)
+    local before_byline = DefaultCover.splitByline(title)
+    if before_byline then return before_byline end
     for _, sep in ipairs({ " | ", " · ", " — ", " – ", " - " }) do
         local i = title:find(sep, 1, true)
         if i then
@@ -141,7 +154,7 @@ local function articleTitle(title)
     return title
 end
 
---- The title to show for `path`: web articles lose a trailing " | Site name".
+--- The title to show for `path`: web articles lose a trailing " | Site name" or " - by Author".
 function DefaultCover.displayTitle(path, title)
     if not title or title == "" then return title end
     if articleTitle(title) == title then return title end -- nothing to cut: skip the lookup
