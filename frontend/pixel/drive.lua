@@ -310,12 +310,52 @@ function Drive.mayBeLink(f)
     return true
 end
 
--- The URL in a link file's text, or nil.
-function Drive.parseLink(content)
+-- Only what identifies a title: file names lose some punctuation and may be cut.
+local function squash(str)
+    return (str:lower():gsub("%.%.%.$", ""):gsub("[%s%p]+", ""))
+end
+
+-- The URL in a link file's text, or nil. The text is just the link or, as some
+-- Android apps share it, the page's title and then the link. The file is named
+-- after that title (`name`), which tells it from a note that mentions a link.
+function Drive.parseLink(content, name)
     if type(content) ~= "string" then return nil end
     local text = util.trim(content:gsub("^\239\187\191", "")) -- strip a UTF-8 BOM
     local url = text:match("^(https?://%S+)$")
-    return url
+    if url or not name then return url end
+    local title
+    title, url = text:match("^(.-)%s+(https?://%S+)$")
+    if not title or title:find("https?://") then return nil end
+    title, name = squash(title), squash(name)
+    if name == "" then return nil end
+    if title == name or (#name >= 20 and title:sub(1, #name) == name) then return url end
+    return nil
+end
+
+-- Google's share links (share.google/…) only point at the page. Follow them, so
+-- that the page's own address is what's saved: its images and its cover need it.
+-- Returns the address (other links as they are), or nil and an error.
+function Drive.resolveLink(url)
+    for _ = 1, 6 do
+        local host = (url:match("^%a+://([^/?#:]+)") or ""):lower()
+        if host ~= "share.google" and host ~= "google.com" and host ~= "www.google.com" then return url end
+        if host ~= "share.google" and not url:match("^%a+://[^/]+/share%.google") then return url end
+        socketutil:set_timeout(15, 60)
+        local code, headers = socket.skip(1, http.request{
+            url = url,
+            method = "GET",
+            redirect = false,
+            headers = { ["user-agent"] = "KOReader-Pixel" },
+            sink = function() return 1 end,
+        })
+        socketutil:reset_timeout()
+        if headers == nil then return nil, tostring(code or "network unreachable") end
+        local loc = code >= 300 and code < 400 and (headers.location or headers.Location)
+        if not loc then return nil, "the share link leads nowhere (" .. tostring(code) .. ")" end
+        if loc:sub(1, 1) == "/" then loc = url:match("^(https?://[^/]+)") .. loc end
+        url = loc
+    end
+    return nil, "too many redirects"
 end
 
 -- Read a small Drive file into memory (at most LINK_MAX_BYTES).
@@ -526,17 +566,22 @@ function Drive.sync()
                 local DefaultCover = require("pixel/defaultcover")
                 if here and here:match("%.epub$") and not DefaultCover.knownLink(here) then
                     local text = Drive.readSmall(f, key)
-                    DefaultCover.rememberLink(here, Drive.parseLink(text) or false,
+                    DefaultCover.rememberLink(here, Drive.parseLink(text, f.name) or false,
                         lfs.attributes(here, "modification"))
                 end
             else
                 local text, rerr = Drive.readSmall(f, key)
-                local url = Drive.parseLink(text)
+                local url, uerr = Drive.parseLink(text, f.name), nil
+                local is_link = url ~= nil
+                if url then url, uerr = Drive.resolveLink(url) end
                 local same -- the same link, saved to Drive under another name
                 for _, b in pairs(data.books) do
                     if url and b.url == url and b.state == "here" and fileSize(b.path) then same = b.path end
                 end
-                if not url then
+                if is_link and not url then
+                    logger.warn("Pixel/Drive: can't follow the link:", uerr, "|", f.name)
+                    res.failed[f.name] = uerr
+                elseif not url then
                     if rerr then logger.info("Pixel/Drive: not a link:", rerr, "|", f.name) end
                     if text or rerr == "too big" then table.insert(res.not_link_ids, f.id) end
                     res.others = res.others + 1

@@ -63,7 +63,7 @@ local OURS = {
     "Pixel flash: screen has no", "Pixel flash failed:", "Pixel transition failed:", "Pixel transition hook failed:",
     "Pixel/Claude: 400 with fallbacks, retrying without:",
     "Pixel/Claude: request subprocess gave no answer, retrying in-process", "Pixel: explain failed:",
-    "Pixel/Drive: saving link failed", "Pixel/Drive: download failed", "Pixel/Drive: can't update the ledger",
+    "Pixel/Drive: saving link failed", "Pixel/Drive: can't follow the link", "Pixel/Drive: download failed", "Pixel/Drive: can't update the ledger",
     "Pixel/Drive: automatic sync failed", "Pixel sleep screen halftone:", "Pixel sleep screen:",
     "Pixel/Brief: article not saved:", "Pixel/Brief: the feed's answer isn't one of ours; check its key",
     "Pixel/Brief: feed_error", "Pixel/Brief: weather_error", "Pixel/Brief: pair_error", "Pixel/Brief: places_error",
