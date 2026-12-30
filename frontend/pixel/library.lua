@@ -67,6 +67,18 @@ function Library.shortTitle(title)
     return util.trim(title)
 end
 
+--- Title and author (or nil) from a file name, for books that don't say.
+-- Books are "Author - Title.txt", but saved web pages start with their title:
+-- "Title - by Author.epub", "Title - Site.epub".
+function Library.fileTitle(path)
+    local base = (path:match("([^/]+)$") or ""):gsub("%.[%w]+$", "")
+    local title, author = DefaultCover.splitByline(base)
+    if title then return title, author end
+    author, title = base:match("^(.-)%s+%-%s+(.+)$")
+    if not title or DefaultCover.kind(path) == "web" then return base end
+    return title, author
+end
+
 -- With a status tab on (READING / DONE / NEW), show books only: a folder
 -- tile reading "0 ITEMS" under DONE just looks broken.
 do
@@ -599,11 +611,11 @@ function Hero:init()
         info.cover_bb:free()
     end
 
-    local name = (file:match("([^/]+)$") or ""):gsub("%.[%w]+$", "")
-    local title = (not info.ignore_meta and info.title) or name:match("^.-%s+%-%s+(.+)$") or name
+    local file_title, file_author = Library.fileTitle(file)
+    local title = (not info.ignore_meta and info.title) or file_title
     title = DefaultCover.displayTitle(file, title)
     self.title = Theme.upper(Library.shortTitle(title))
-    local authors = (not info.ignore_meta and info.authors) or name:match("^(.-)%s+%-%s+.+$") or ""
+    local authors = (not info.ignore_meta and info.authors) or file_author or ""
     self.author = Theme.upper((authors:gsub("\n.*", "")))
     if not self.cover_bb and info.cover_fetched then
         local dw, dh = DefaultCover.fit(cw, ch)
@@ -765,8 +777,7 @@ function Library.updateMosaicItem(item, BookInfoManager)
         local filename = item.filepath:match("([^/]+)$") or item.text or ""
         local ext = filename:match("%.([%w]+)$")
         local base = filename:gsub("%.[%w]+$", "")
-        -- "Author - Title.txt": the title is the part after the dash
-        local file_title = base:match("^.-%s+%-%s+(.+)$") or base
+        local file_title = Library.fileTitle(item.filepath)
         local book_info = item.menu.getBookInfo(item.filepath)
         item.been_opened = book_info.been_opened
         local is_current = samePath(item.filepath, G_reader_settings:readSetting("lastfile"))
