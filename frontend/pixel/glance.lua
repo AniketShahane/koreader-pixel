@@ -44,6 +44,7 @@ local Glance = {
     MAX_FAILS = 3,
     OWN = 5, JOIN = 15,           -- seconds to wait for Wi-Fi by itself, and with help
     BACK = 25,                    -- after a nap: seconds for Wi-Fi to come back
+    SOON = 8,                     -- after a nap without Wi-Fi: seconds before we help it back
     SETTLE = 4,                   -- seconds awake before a nap: the screen is still being drawn
     REFUSALS = 10, EARLY = 10,    -- so many in a row, and this Kindle doesn't nap well
     LOG_LINES = 300,
@@ -115,6 +116,8 @@ end
 ---------------------------------------------------------------------------
 
 function Glance.logFile() return DataStorage:getDataDir() .. "/pixel_glance.log" end
+
+function Glance.kernelFile() return DataStorage:getDataDir() .. "/pixel_nap_kernel.log" end
 
 local function log(...)
     local _, left = Measure.battery()
@@ -199,12 +202,13 @@ end
 function Glance.connect()
     local steps, gave_up = {}, Glance.gaveUp() and not Measure.gap()
     local function online() return joined() and hasAddress() end
-    local s = waitFor(online, Glance.napping and Glance.BACK or Glance.OWN)
+    local off = Glance.napping == "off"
+    local s = waitFor(online, off and Glance.SOON or Glance.napping and Glance.BACK or Glance.OWN)
     if s then return "itself", "Wi-Fi by itself after " .. s .. " s" end
     if output("lipc-get-prop com.lab126.cmd wirelessEnable"):match("%d+") == "0" then return "off", "Wi-Fi is off" end
     table.insert(steps, "not by itself")
     if Glance.napping then
-        if not joined() then return nil, steps[1] end
+        if not off and not joined() then return nil, steps[1] end
         gave_up = false
     end
     if gave_up then return nil, steps[1] end
@@ -295,33 +299,79 @@ function Glance.nextCheck(now, first)
     return os.time{ year = t.year, month = t.month, day = day, hour = Glance.FROM, min = 0, sec = 0 } - now
 end
 
--- Every other time the locked Kindle also turns on the Wi-Fi driver's own switch. With it, Wi-Fi
--- may stay connected during a nap, and then the phone could wake the Kindle. The log shows
--- whether it does, and what it costs.
+-- Two ways to nap, turn by turn. The log shows what each costs and whether Wi-Fi stays.
+-- "off": Wi-Fi is off during the nap and we connect again after it. With Wi-Fi on, a sleeping
+--    Kindle used about 3 mAh an hour, without it under 1 (December 2026).
+-- "on": it wakes on Wi-Fi, with all of the driver's switches for that. SET_WOW_ENABLE alone didn't
+--    keep Wi-Fi connected. If this does, the phone can wake the Kindle.
+local SWITCHES = { "Wow", "WowEnable", "AdvPws" }
+
+local function switchesOn()
+    nap.was = {}
+    local seen = {}
+    for _i, key in ipairs(SWITCHES) do
+        nap.was[key] = (Nap.driver("GET_CFG " .. key) or ""):match("(%d+)%s*$")
+        local said = Nap.driver("SET_CFG " .. key .. " 1")
+        table.insert(seen, key .. " " .. (nap.was[key] or "?") .. (said and "" or " refused"))
+    end
+    table.insert(seen, "SET_WOW_ENABLE " .. (Nap.driver("SET_WOW_ENABLE 1") and "taken" or "refused"))
+    nap.said = table.concat(seen, ", ")
+end
+
+local function switchesBack()
+    if not nap.was then return end
+    for _i, key in ipairs(SWITCHES) do
+        -- (Wow is on by default, the others off)
+        Nap.driver("SET_CFG " .. key .. " " .. (nap.was[key] or key == "Wow" and "1" or "0"))
+    end
+    Nap.driver("SET_WOW_ENABLE " .. (nap.was.WowEnable or "0"))
+    nap.was = nil
+end
+
 local function endNap(why)
     if not nap then return end
-    if nap.switch then Nap.driver("SET_WOW_ENABLE 0") end
+    switchesBack()
     Nap.wakeOnWifi(false)
     if nap.count > 0 then
-        log(string.format("naps end: %d, Wi-Fi kept in %d, driver switch %s%s", nap.count, nap.kept,
-            nap.switch and "on" or "off", why and ", " .. why or ""))
+        log(string.format("naps end: %d, Wi-Fi kept in %d, Wi-Fi %s%s", nap.count, nap.kept, nap.way, why and ", " .. why or ""))
     end
     nap, Glance.napping = nil, nil
+end
+
+-- What the kernel said during the first nap of this locking, one per way
+local function keepKernel()
+    local others = {}
+    local f = io.open(Glance.kernelFile(), "r")
+    local mark = "-- Wi-Fi "
+    if f then
+        local mine
+        for l in f:lines() do
+            if l:sub(1, #mark) == mark then mine = l:find(mark .. nap.way .. ",", 1, true) == 1 end
+            if not mine then table.insert(others, l) end
+        end
+        f:close()
+    end
+    f = io.open(Glance.kernelFile(), "w")
+    if not f then return end
+    table.insert(others, mark .. nap.way .. ", " .. os.date("%Y-%m-%d %H:%M:%S") .. (nap.said and ", " .. nap.said or ""))
+    table.insert(others, Nap.kernel())
+    f:write(table.concat(others, "\n"), "\n")
+    f:close()
 end
 
 -- True when the sleeping is ours from here on.
 local function startNap()
     if nap then return true end
     if Glance.no_nap or Measure.gap() or not Nap.possible() then return false end
-    if not Nap.wakeOnWifi(true) then
+    local on = Nap.wakeOnWifi(true)
+    if not on then
         Nap.wakeOnWifi(false)
         return false
     end
-    nap = { count = 0, kept = 0, refused = 0, early = 0 }
-    Glance.napping = true
-    local turn = not G_reader_settings:isTrue("pixel_nap_switch")
-    G_reader_settings:saveSetting("pixel_nap_switch", turn)
-    nap.switch = turn and Nap.driver("SET_WOW_ENABLE 1") ~= nil
+    local off = not G_reader_settings:isTrue("pixel_nap_off")
+    nap = { count = 0, kept = 0, refused = 0, early = 0, lost = 0, way = off and "off" or "on" }
+    if off then Nap.wakeOnWifi(false) else switchesOn() end
+    Glance.napping = nap.way
     return true
 end
 
@@ -359,6 +409,9 @@ function dozed()
     nap.count = nap.count + 1
     nap.held = nap.up and Nap.wifiUp()
     if nap.held then nap.kept = nap.kept + 1 end
+    if nap.count == 1 then pcall(keepKernel) end
+    -- (a locking without a nap tries the same way again)
+    if nap.count == 2 then G_reader_settings:saveSetting("pixel_nap_off", nap.way == "off") end
     timedCheck()
 end
 
@@ -400,6 +453,14 @@ function timedCheck()
         local connected = ok or res.how ~= nil -- ("off": turned off by hand, nothing is wrong)
         if napping then -- (nothing was joined by us, so nothing failed)
             if connected then G_reader_settings:saveSetting("pixel_glance_fails", 0) end
+            -- Not again and again: a Kindle can forget the password of a network it can't join
+            if nap and nap.way == "off" then
+                nap.lost = connected and 0 or nap.lost + 1
+                if nap.lost >= 2 and Nap.wakeOnWifi(true) then
+                    log("Wi-Fi didn't come back twice, so it stays on during naps")
+                    nap.way, Glance.napping = "still on", "still on"
+                end
+            end
         elseif not connected and not Glance.gaveUp() then
             G_reader_settings:saveSetting("pixel_glance_fails", (G_reader_settings:readSetting("pixel_glance_fails") or 0) + 1)
             G_reader_settings:saveSetting("pixel_glance_failed_at", os.time())
