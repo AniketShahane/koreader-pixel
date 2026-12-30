@@ -259,6 +259,7 @@ function Logs.report(now, level)
     add("Last crashes", Logs.crashes(crash))
     add("Newest measurement", Logs.mask(read(Measure.file(), 20000)))
     add("Measurement before that", Logs.mask(read(Measure.before(), 20000)))
+    add("Kernel during a nap", Logs.mask(read(require("pixel/glance").kernelFile(), 20000)))
     add("Checks while locked", Logs.mask(read(require("pixel/glance").logFile(), 40000)))
     return table.concat(parts, "\n\n"):sub(1, Logs.MAX)
 end

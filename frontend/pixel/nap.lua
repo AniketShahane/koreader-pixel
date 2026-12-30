@@ -112,4 +112,31 @@ function Nap.driver(cmd)
     return writeTo("/proc/net/wlan/driver", cmd) and "" or nil
 end
 
+--- What the kernel said about Wi-Fi during the last sleep, without names of networks.
+function Nap.kernel()
+    local names, lines = {}, {}
+    for name in output("wpa_cli -i wlan0 list_networks"):gmatch("\n%d+\t([^\t\n]+)") do table.insert(names, name) end
+    local now = output("wpa_cli -i wlan0 status"):match("\nssid=([^\n]+)")
+    if now then table.insert(names, now) end
+    table.sort(names, function(a, b) return #a > #b end)
+    for line in output("dmesg | tail -n 1500"):gmatch("[^\n]+") do
+        if line:find("suspend entry", 1, true) then lines = {} end
+        local low = line:lower()
+        if low:find("wlan") or low:find("wow") or low:find("suspend") or low:find("resume") or low:find("wake")
+            or low:find("deauth") or low:find("disconn") or low:find("cfg80211") then
+            for _i, name in ipairs(names) do
+                local from, to = line:find(name, 1, true)
+                while from do
+                    line = line:sub(1, from - 1) .. "*" .. line:sub(to + 1)
+                    from, to = line:find(name, from + 1, true)
+                end
+            end
+            line = line:gsub('"[^"]*"', "*"):gsub("'[^']*'", "*"):gsub("%x%x:%x%x:[%x%*:]+", "<mac>")
+            table.insert(lines, line)
+        end
+    end
+    -- (it's told in order: the start has the reason)
+    return table.concat(lines, "\n", 1, math.min(#lines, 70))
+end
+
 return Nap
